@@ -1,0 +1,54 @@
+name: Build Windows installer
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Tauri CLI (npm) runner par install karna zaroori hai — isi se installer banta hai
+      - name: Install Tauri CLI
+        run: npm ci
+
+      # Urdu fonts are binary, so they are NOT stored in the repo.
+      # Download them fresh from the Google Fonts repository on every build.
+      - name: Download Urdu fonts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path src/assets/fonts | Out-Null
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/google/fonts/main/ofl/notonaskharabic/NotoNaskhArabic%5Bwght%5D.ttf" -OutFile "src/assets/fonts/NotoNaskhArabic.ttf"
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/google/fonts/main/ofl/notonastaliqurdu/NotoNastaliqUrdu%5Bwght%5D.ttf" -OutFile "src/assets/fonts/NotoNastaliqUrdu.ttf"
+
+      # App icon is binary, so it is stored as base64 text and decoded here.
+      - name: Restore app icon
+        shell: pwsh
+        run: |
+          $b64 = Get-Content -Raw src-tauri/icons/icon.ico.b64
+          [IO.File]::WriteAllBytes("src-tauri/icons/icon.ico", [Convert]::FromBase64String($b64.Trim()))
+
+      # Build the frontend (patches pos-base.html -> src/index.html, compiles Tailwind)
+      - name: Build frontend
+        run: |
+          npx --yes tailwindcss@3.4.19 -i src/css/input.css -o src/css/app.css --minify
+          python build.py
+
+      - uses: tauri-apps/tauri-action@v0
+        with:
+          args: --bundles msi,nsis
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AkbarSonsPOS-windows
+          path: |
+            src-tauri/target/release/bundle/msi/*.msi
+            src-tauri/target/release/bundle/nsis/*.exe
