@@ -1,0 +1,75 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pos-base.html'
+      - 'build.py'
+      - 'mobile/**'
+      - 'modules/**'
+      - 'capacitor.config.json'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'android/**'
+      - 'src/css/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Download Urdu fonts
+        run: |
+          mkdir -p src/assets/fonts
+          curl -sSL "https://raw.githubusercontent.com/google/fonts/main/ofl/notonaskharabic/NotoNaskhArabic%5Bwght%5D.ttf" -o "src/assets/fonts/NotoNaskhArabic.ttf"
+          curl -sSL "https://raw.githubusercontent.com/google/fonts/main/ofl/notonastaliqurdu/NotoNastaliqUrdu%5Bwght%5D.ttf" -o "src/assets/fonts/NotoNastaliqUrdu.ttf"
+          ls -la src/assets/fonts/
+
+      - name: Restore launcher icons
+        run: |
+          cd android
+          find app/src/main/res -name '*.png.b64' | while read f; do
+            base64 -d "$f" > "${f%.b64}"
+            rm "$f"
+          done
+          find app/src/main/res -name 'ic_launcher*.png' | sort | head -8
+
+      - name: Install node deps
+        run: npm ci
+
+      - name: Build frontend
+        run: |
+          npx --yes tailwindcss@3.4.19 -i src/css/input.css -o src/css/app.css --minify
+          python3 build.py
+
+      - name: Capacitor sync
+        run: npx cap sync android
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.14.3"
+
+      - name: Build debug APK
+        working-directory: android
+        run: gradle assembleDebug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AkbarSonsPOS-android
+          path: android/app/build/outputs/apk/debug/*.apk
