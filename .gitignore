@@ -1,0 +1,10 @@
+node_modules/
+src-tauri/target/
+src/index.html
+src/css/app.css
+android/app/src/main/assets/public/
+android/app/build/
+android/build/
+android/.gradle/
+*.local
+.DS_Store

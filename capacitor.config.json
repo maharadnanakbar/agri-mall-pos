@@ -1,0 +1,8 @@
+{
+  "appId": "com.akbarsons.pos",
+  "appName": "Akbar Sons POS",
+  "webDir": "src",
+  "android": {
+    "allowMixedContent": false
+  }
+}

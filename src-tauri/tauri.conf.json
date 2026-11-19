@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": null
+    },
+    "windows": [
+      {
+        "decorations": false,
+        "height": 900,
+        "label": "main",
+        "minHeight": 700,
+        "minWidth": 1100,
+        "title": "Akbar Sons POS",
+        "width": 1400
+      }
+    ]
+  },
+  "build": {
+    "beforeDevCommand": "",
+    "frontendDist": "../src"
+  },
+  "bundle": {
+    "active": true,
+    "category": "Business",
+    "icon": [
+      "icons/icon.ico"
+    ],
+    "shortDescription": "Akbar Sons POS \u2014 pesticide, seed & fertilizer shop billing software",
+    "targets": "all"
+  },
+  "identifier": "com.akbarsons.pos",
+  "productName": "Akbar Sons POS",
+  "version": "1.0.0"
+}
