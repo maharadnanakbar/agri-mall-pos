@@ -1,4 +1,4 @@
-# Akbar Sons POS — SaaS
+# Agri Mall POS — SaaS
 
 Pesticide, seed & fertilizer shop billing software — sold as a licensed product to agri shops (one-time license: 1-year or lifetime).
 

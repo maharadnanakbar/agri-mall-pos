@@ -1,5 +1,5 @@
 /* ============================================================================
- * MOBILE BRIDGE (Capacitor / Android) — Akbar Sons POS v1.0.0-mobile
+ * MOBILE BRIDGE (Capacitor / Android) — Agri Mall POS v1.0.0-mobile
  * ----------------------------------------------------------------------------
  * Loads ONLY when a Capacitor runtime is present AND no real Tauri runtime
  * exists. On desktop Tauri the real window.__TAURI__ already exists, so this
@@ -12,14 +12,14 @@
  *     bridge code (scheduleLocalSave, bootLocalLoad, tauriBackupNow and the
  *     backupNow hook) then works unchanged, talking to Capacitor Filesystem
  *     instead of the Tauri Rust backend.
- *     - save_local_db / load_local_db -> Documents/Akbar Sons POS/pos-local.json
+ *     - save_local_db / load_local_db -> Documents/Agri Mall POS/pos-local.json
  *       (same "newer wins" boot logic as desktop: disk copy adopted on start,
  *       every saveDB() also flushed to disk ~1.5s later)
- *     - save_backup            -> Documents/Akbar Sons POS/backups/<fname>
+ *     - save_backup            -> Documents/Agri Mall POS/backups/<fname>
  *     - win_*                  -> rejected (no window controls on a phone;
  *       the buttons are hidden with CSS anyway)
  *  2. Wraps window.download() (CSV exports etc.) so files land in
- *     Documents/Akbar Sons POS/exports/ with a toast, instead of a dead
+ *     Documents/Agri Mall POS/exports/ with a toast, instead of a dead
  *     <a download> click inside the WebView.
  * No data-schema or sync-protocol changes. Everything is additive.
  * ========================================================================== */
@@ -34,7 +34,7 @@
   try { FS = window.Capacitor.Plugins.Filesystem; } catch (e) { FS = null; }
   function hasFS() { return !!FS; }
 
-  var BASE_DIR = "Akbar Sons POS";
+  var BASE_DIR = "Agri Mall POS";
   function pth(rel) { return BASE_DIR + "/" + rel; }
 
   function writeText(rel, text) {

@@ -1,6 +1,6 @@
 {
-	"appId": "com.akbarsonspos.app",
-	"appName": "Akbar Sons POS",
+	"appId": "com.agrimall.pos",
+	"appName": "Agri Mall POS",
 	"webDir": "src",
 	"android": {
 		"allowMixedContent": false

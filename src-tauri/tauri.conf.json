@@ -11,7 +11,7 @@
         "label": "main",
         "minHeight": 700,
         "minWidth": 1100,
-        "title": "Akbar Sons POS",
+        "title": "Agri Mall POS",
         "width": 1400
       }
     ]
@@ -26,10 +26,10 @@
     "icon": [
       "icons/icon.ico"
     ],
-    "shortDescription": "Akbar Sons POS \u2014 pesticide, seed & fertilizer shop billing software",
+    "shortDescription": "Agri Mall POS \u2014 pesticide, seed & fertilizer shop billing software",
     "targets": "all"
   },
-  "identifier": "com.akbarsons.pos",
-  "productName": "Akbar Sons POS",
+  "identifier": "com.agrimall.pos",
+  "productName": "Agri Mall POS",
   "version": "1.0.0"
 }

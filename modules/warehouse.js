@@ -1,5 +1,5 @@
 /* ================= WS1 — Warehouse & Inventory module =================
-   Akbar Sons POS SaaS — licensed POS for pesticide / seed / fertilizer shops.
+   Agri Mall POS SaaS — licensed POS for pesticide / seed / fertilizer shops.
    Features: multi-warehouse stock, stock transfer, FEFO expiry-aware selling,
    expired-batch block at the counter, priority stock, company-wise stock
    register + expiry view, manual minimum-stock query, company master.

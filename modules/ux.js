@@ -69,7 +69,7 @@ const UX_ARTICLES = [
    tip:"Profit tabhi sahi hoga jab purchase cost sahi likhi ho — cost ghalat ho to profit bhi ghalat niklega."},
   {id:"backup", title:"Backup kaise lein — Take a backup",
    keywords:"backup save data mehfooz restore drive",
-   steps:["Upar Backup Now button dabayein — backup file download ho jayegi (PC par Documents/Akbar Sons POS/backups me save hoti hai).",
+   steps:["Upar Backup Now button dabayein — backup file download ho jayegi (PC par Documents/Agri Mall POS/backups me save hoti hai).",
     "Backup file ko WhatsApp (khud ko message), USB ya doosre mobile me bhi rakhein.",
     "Roz backup lein — aaj backup na ho to upar warning banner aa jata hai.",
     "Google Drive backup ke liye Settings me Drive folder ka path save karein, phir Backup to Drive dabayein (Drive for Desktop PC par installed hona chahiye).",

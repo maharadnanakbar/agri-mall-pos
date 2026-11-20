@@ -18,7 +18,7 @@ SRC = ROOT / "src"
 _here = pathlib.Path(__file__).resolve().parent
 BASE = _here / "pos-base.html"
 if not BASE.exists():
-    BASE = pathlib.Path("/home/hatch/workspace/user/files/akbar-sons-pos__1-2.html")
+    BASE = pathlib.Path("/home/hatch/workspace/user/files/agri-mall-pos__1-2.html")
 
 DASH_CARDS = [
     "Today's Cash Sale", "Today's Ledger Sale", "Cash in Hand",
@@ -193,7 +193,7 @@ STATUSBAR_HTML = """
   <span id="st-drive">Drive: —</span>
   <span class="sp"></span>
   <span id="st-clock"></span>
-  <span>Akbar Sons POS • __APP_VERSION__</span>
+  <span>Agri Mall POS • __APP_VERSION__</span>
 </div>
 """
 
@@ -352,7 +352,7 @@ try{
 }catch(e){}
 /* --- Upgrade 1: Udhaar Recovery view --- */
 window.waRecoveryText = function(name, amt){
-  var _sh = (typeof DB!=='undefined' && DB.settings && DB.settings.shopName) ? DB.settings.shopName : 'Akbar Sons POS';
+  var _sh = (typeof DB!=='undefined' && DB.settings && DB.settings.shopName) ? DB.settings.shopName : 'Agri Mall POS';
   var t = 'السلام علیکم ' + name + ' صاحب!\\n';
   t += _sh + ' کی طرف سے گزارش ہے کہ آپ کے ذمہ رقم ' + fmtNum(Math.round(amt)) + ' روپے واجب الادا ہے۔\\n';
   t += 'براہ کرم جلد از جلد ادائیگی فرما دیں۔ شکریہ!';
@@ -453,7 +453,7 @@ window.printThermalSale = function(id){
     var rows = (s.items||[]).map(function(it,i){
       return '<div>'+(i+1)+'. '+esc(it.name||'')+'<br>&nbsp;&nbsp;'+fmtNum(it.qty||0)+' '+(it.unit||'')+' x '+fmtNum(it.rate||0)+' = <b>'+fmtNum(it.amount||0)+'</b></div>';
     }).join('');
-    var body = '<div class="receipt w80"><h2>'+esc(sh.shopName||'Akbar Sons POS')+'</h2>'
+    var body = '<div class="receipt w80"><h2>'+esc(sh.shopName||'Agri Mall POS')+'</h2>'
       + '<div class="c">'+esc(sh.address||'')+'<br>'+esc(sh.phone||'')+'</div>'
       + '<div>--------------------------------</div>'
       + '<div>Bill: <b>'+esc(s.no||'')+'</b> | '+fmtDate(s.date)+'</div>'
@@ -787,7 +787,7 @@ def main():
     print(f"base: {BASE.name} ({orig_len} chars)")
 
     # 1. title
-    html = html.replace("<title>Rcpt-017-0002</title>", "<title>Akbar Sons POS</title>")
+    html = html.replace("<title>Rcpt-017-0002</title>", "<title>Agri Mall POS</title>")
 
     # 2. head injections (after v30 styles so overrides win)
     assert "</head>" in html

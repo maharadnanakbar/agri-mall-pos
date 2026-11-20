@@ -7,7 +7,7 @@ use tauri_plugin_dialog::DialogExt;
 
 fn backups_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let doc = app.path().document_dir().map_err(|e| e.to_string())?;
-    Ok(doc.join("Akbar Sons POS").join("backups"))
+    Ok(doc.join("Agri Mall POS").join("backups"))
 }
 
 fn safe_name(name: &str) -> String {
@@ -16,7 +16,7 @@ fn safe_name(name: &str) -> String {
         .collect()
 }
 
-/// Write a timestamped backup JSON into Documents/Akbar Sons POS/backups/,
+/// Write a timestamped backup JSON into Documents/Agri Mall POS/backups/,
 /// keeping only the newest 30. Returns the full path.
 #[tauri::command]
 fn save_backup(app: AppHandle, filename: String, content: String) -> Result<String, String> {
@@ -115,7 +115,7 @@ fn win_is_maximized(window: Window) -> Result<bool, String> {
 fn save_local_db(app: AppHandle, content: String) -> Result<String, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join("akbarsons-pos-local.json");
+    let path = dir.join("agrimall-pos-local.json");
     fs::write(&path, content).map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
 }
@@ -127,7 +127,7 @@ fn load_local_db(app: AppHandle) -> Result<String, String> {
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())?
-        .join("akbarsons-pos-local.json");
+        .join("agrimall-pos-local.json");
     match fs::read_to_string(&path) {
         Ok(s) => Ok(s),
         Err(_) => Ok(String::new()),

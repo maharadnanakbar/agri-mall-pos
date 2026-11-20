@@ -427,7 +427,7 @@ New:
 ## 5. Surgical edits — `src-tauri/src/main.rs` (new Tauri command)
 
 **Why a new command:** the existing `save_backup` hard-codes
-`Documents/Akbar Sons POS/backups/` (it takes only `filename`, no path), so
+`Documents/Agri Mall POS/backups/` (it takes only `filename`, no path), so
 it cannot write into the shop's Drive folder. Add `save_backup_to_dir` right
 after `save_backup` (same rotation logic, newest 30 `.json` in the given dir).
 It uses `std::fs` directly like `save_backup`, so no new Tauri capability /
