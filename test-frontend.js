@@ -41,7 +41,9 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
   try {
     const doc = window.document;
     // ---- integration helpers: fresh DB + admin login per module section ----
-    const resetDB = () => { window.eval('DB = seedDB(); DB.settings.setupDone = true; DB.settings.shopName = "Test Shop"; session = null; saveDB();'); };
+    // Phase 4 license: every reset seeds an ACTIVE lifetime licence — the suite
+    // tests a licensed shop; unlicensed/expired behaviour is covered in the LIC section.
+    const resetDB = () => { window.eval('DB = seedDB(); DB.settings.setupDone = true; DB.settings.shopName = "Test Shop"; DB.settings.license = {key:"ASPOS-TEST-SHOP-ABCD-LZZB",type:"lifetime",activatedAt:Date.now(),expiresAt:null,status:"active",lastCheck:Date.now()}; session = null; saveDB();'); };
     const loginAdmin = async () => {
       window.eval(`Users.createFirstAdmin('1234')`);
       doc.getElementById('login-user').value = 'admin';
@@ -53,6 +55,13 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('clean seed: 0 sales in DB', DBget() && DBget().sales.length === 0, DBget() && DBget().sales.length);
     ok('go() exists', typeof window.go === 'function');
     ok('vDashboard exists', typeof window.vDashboard === 'function');
+
+    // Phase 4 license: the suite tests a LICENSED shop — seed an active lifetime
+    // licence, hide the activation screen the boot showed, and run the normal boot.
+    window.eval(`DB.settings.license = {key:'ASPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()}; saveDB();`);
+    doc.getElementById('license-screen').classList.add('hidden');
+    window.bootAfterLicense();
+    ok('licensed shop boots past activation screen', doc.getElementById('license-screen').classList.contains('hidden') && doc.getElementById('setup-screen') && !doc.getElementById('setup-screen').classList.contains('hidden'));
 
     // WS3: log in as admin (username+password) so the suite tests the full (admin) nav + settings/reports
     window.eval(`Users.createFirstAdmin('1234')`);
@@ -189,7 +198,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.2: dynamic statusbar version
-    ok('statusbar shows v1.0.0-desktop', html.indexOf('v1.0.0-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.1.0-desktop', html.indexOf('v1.1.0-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -1794,6 +1803,139 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS5 demo wipe writes tombstones', DBget().deleted.some(d => d.id === demoProdId));
     ok('WS5 demo wipe with no demo data returns false', window.ux_wipeDemoData() === false);
   } catch (e) { ok('WS5 section threw: ' + (e && e.message || e), false); }
+
+    // ---- Phase 4: license activation + billing lock ----
+    try {
+      resetDB();
+      await loginAdmin();
+      const L = window.License;
+      const LIC = 'ASPOS-TEST-SHOP-ABCD-LZZB';
+      const setLic = (lic) => { window.eval('DB.settings.license = ' + JSON.stringify(lic) + '; saveDB();'); };
+      const now = Date.now();
+      const DAY = 86400000;
+
+      // key format + checksum
+      ok('LIC keyValid accepts a good key', L.keyValid(LIC));
+      ok('LIC checksumFor matches the key tail', L.checksumFor('TESTSHOPABCD') === 'LZZB');
+      ok('LIC tampered checksum fails', L.keyValid('ASPOS-TEST-SHOP-ABCD-LZZC') === false);
+      ok('LIC wrong prefix fails', L.keyValid('XXXX-TEST-SHOP-ABCD-LZZB') === false);
+      ok('LIC short key fails', L.keyValid('ASPOS-TEST-SHOP') === false);
+      ok('LIC lowercase + spaces normalize', L.normalizeKey(' aspos-test-shop-abcd-lzzb ') === LIC && L.keyValid('aspos-test-shop-abcd-lzzb'));
+      ok('LIC dashes optional', L.normalizeKey('ASPOSTESTSHOPABCDLZZB') === LIC);
+
+      // endpoint: real deployed license server (20 Nov 2026, Version 1)
+      ok('LIC endpoint is the deployed server', L.endpoint() === 'https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec');
+      ok('LIC endpointConfigured true with deployed server', L.endpointConfigured() === true);
+
+      // machine fingerprint: stable + persisted (jsdom file:// has no
+      // localStorage — opaque origin — so persistence falls back to stability)
+      const m1 = L.machineId(), m2 = L.machineId();
+      ok('LIC machineId stable', m1 === m2 && m1.indexOf('m-') === 0);
+      let licPersisted = false;
+      try { licPersisted = window.localStorage.getItem('agrimall_pos_v1_machine') === m1; }
+      catch (e) { licPersisted = (m1 === m2); }
+      ok('LIC machineId persisted in localStorage', licPersisted);
+
+      // state machine — no trial anywhere
+      setLic(null);
+      ok('LIC no licence -> setup', L.getStatus().state === 'setup');
+      ok('LIC setup is not active', L.isActive() === false && L.canBill() === false);
+      ok('LIC setup lock message', L.lockMessage().indexOf('activate nahi') >= 0);
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now });
+      ok('LIC lifetime -> active', L.getStatus().state === 'active' && L.isActive() && L.canBill());
+      ok('LIC lifetime statusText', L.statusText() === 'Lifetime licence');
+      ok('LIC masked key', L.maskedKey() === 'ASPOS-****-****-****-LZZB');
+      setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now + 100 * DAY, status: 'active', lastCheck: now });
+      ok('LIC year future expiry -> active', L.getStatus().state === 'active' && L.getStatus().daysLeft > 90);
+      setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
+      ok('LIC year past expiry -> expired', L.getStatus().state === 'expired' && !L.isActive() && !L.canBill());
+      ok('LIC expired statusText', L.statusText() === 'License expired');
+      ok('LIC expired lock message mentions renew', L.lockMessage().indexOf('Renew') >= 0);
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'revoked', lastCheck: now });
+      ok('LIC revoked -> revoked', L.getStatus().state === 'revoked' && !L.canBill());
+      ok('LIC revoked statusText', L.statusText().indexOf('revoke') >= 0);
+      ok('LIC no trial state in code', L.getStatus.toString().indexOf('trial') < 0 && L.isActive.toString().indexOf('trial') < 0);
+
+      // offline grace: 7 days from lastCheck
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 3 * DAY });
+      ok('LIC grace: 3 days offline still bills', L.canBill() === true && L.graceDaysLeft() === 4);
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 8 * DAY });
+      ok('LIC grace: 8 days offline locks billing', L.getStatus().graceLocked === true && L.canBill() === false);
+      ok('LIC grace lock message', L.lockMessage().indexOf('7 din') >= 0);
+
+      // billing-lock gate on saveSale (end to end)
+      setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
+      const salesBefore = DBget().sales.length;
+      window.eval('newDraft();');
+      window.saveSale(false);
+      const toastTxt = doc.getElementById('toast-root').textContent || '';
+      ok('LIC expired blocks saveSale', DBget().sales.length === salesBefore && toastTxt.indexOf('License expire') >= 0);
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now });
+      window.eval('newDraft();');
+      window.saveSale(false);
+      const toastTxt2 = doc.getElementById('toast-root').textContent || '';
+      ok('LIC active lets saveSale past the gate', toastTxt2.indexOf('Bill khaali hai') >= 0);
+      ok('LIC requireBilling true when active', L.requireBilling() === true);
+
+      // activation screen show/hide
+      L.showActivationScreen('setup');
+      ok('LIC activation screen shows', !doc.getElementById('license-screen').classList.contains('hidden'));
+      ok('LIC activation screen hides app', doc.getElementById('app').classList.contains('hidden'));
+      ok('LIC server-not-setup note hidden with deployed server', doc.getElementById('lic-server-note').classList.contains('hidden'));
+      L.hideActivationScreen();
+      doc.getElementById('app').classList.remove('hidden');
+      ok('LIC activation screen hides again', doc.getElementById('license-screen').classList.contains('hidden'));
+
+      // activate() with placeholder endpoint: clean failure, no network
+      // (endpoint temporarily set back to the placeholder for this test)
+      const actBad = await L.activate('BAD-KEY');
+      ok('LIC activate rejects bad format', actBad.ok === false && actBad.reason.indexOf('format') >= 0);
+      window.eval('LICENSE_ENDPOINT = "https://script.google.com/macros/s/PASTE_YOUR_LICENSE_SCRIPT_URL/exec";');
+      const actNoServer = await L.activate(LIC);
+      ok('LIC activate with placeholder endpoint fails cleanly', actNoServer.ok === false && actNoServer.reason.indexOf('server abhi set nahi hua') >= 0);
+      window.eval('LICENSE_ENDPOINT = "https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec";');
+
+      // recheck: placeholder -> no-endpoint; throttle + offline paths with a fake endpoint
+      window.eval('LICENSE_ENDPOINT = "https://script.google.com/macros/s/PASTE_YOUR_LICENSE_SCRIPT_URL/exec";');
+      const rcNoEp = await L.recheck(true);
+      ok('LIC recheck with placeholder -> no-endpoint', rcNoEp.ok === false && rcNoEp.reason === 'no-endpoint');
+      window.eval('LICENSE_ENDPOINT = "https://example.invalid/exec";');
+      const rcThrottle = await L.recheck(false);
+      ok('LIC recheck throttled within 24h', rcThrottle.ok === false && rcThrottle.reason === 'not-due');
+      const rcOffline = await L.recheck(true);
+      ok('LIC recheck offline -> offline (grace keeps billing)', rcOffline.ok === false && rcOffline.reason === 'offline' && L.canBill() === true);
+
+      // recheck against a stubbed server: active, then revoked
+      const realFetch = window.fetch;
+      window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, status: 'active', type: 'year', expiresAt: now + 200 * DAY, daysLeft: 200 }) });
+      const rcOk = await L.recheck(true);
+      ok('LIC recheck success syncs expiry', rcOk.ok === true && DBget().settings.license.expiresAt === now + 200 * DAY);
+      window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: false, status: 'revoked', error: 'License revoke ho gayi hai' }) });
+      const rcRev = await L.recheck(true);
+      ok('LIC server revoked blocks the app', rcRev.status === 'revoked' && L.getStatus().state === 'revoked' && !doc.getElementById('license-screen').classList.contains('hidden'));
+      window.fetch = realFetch;
+      window.eval('LICENSE_ENDPOINT = "https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec";');
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now });
+      L.hideActivationScreen();
+      doc.getElementById('app').classList.remove('hidden');
+      await loginAdmin();
+
+      // settings license card (admin)
+      window.go('settings');
+      await wait(600);
+      const licCard = doc.getElementById('lic-settings-card');
+      ok('LIC settings card renders', !!licCard);
+      ok('LIC settings card shows masked key + type', !!licCard && licCard.innerHTML.indexOf('ASPOS-****-****-****-LZZB') >= 0 && licCard.innerHTML.indexOf('Lifetime') >= 0);
+      ok('LIC settings card has recheck button', !!licCard && licCard.innerHTML.indexOf('recheckManual') >= 0);
+
+      // license banner: expired shows, active hides
+      setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
+      L.updateBanner();
+      ok('LIC banner shows when expired', !doc.getElementById('license-banner').classList.contains('hidden'));
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now });
+      L.updateBanner();
+      ok('LIC banner hides when active', doc.getElementById('license-banner').classList.contains('hidden'));
+    } catch (e) { ok('LIC section threw: ' + (e && e.message || e), false); }
 
   } catch (e) {
     t.push(['FAIL exception: ' + (e && e.stack || e), false]);

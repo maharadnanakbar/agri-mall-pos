@@ -55,5 +55,7 @@ section) during integration. This keeps parallel development safe: nobody edits
 ## License hook
 
 `modules/license.js` is the ONE place the license check lives (see that file).
-Phase 4 replaces its stub with real activation. No other module may implement
-its own license logic.
+Phase 4 (done 20 Nov 2026) replaced the stub with real activation against
+the free Apps Script endpoint (`license-server/Code.gs`): no trial, states
+setup/active/expired/revoked, billing lock on expiry, 7-day offline grace.
+No other module may implement its own license logic.

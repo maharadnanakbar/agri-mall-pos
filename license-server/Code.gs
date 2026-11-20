@@ -1,0 +1,686 @@
+/**
+ * Agri Mall POS — License Server + Admin Panel (FREE, Google Apps Script)
+ *
+ * YE EK HI FILE hai: is ko ek Apps Script project me paste karein aur
+ * "Deploy > New deployment > Web app" se deploy karein
+ * (Execute as: Me, Who has access: Anyone). Deploy ke baad jo /exec URL
+ * milega, wohi (1) admin panel ka link hai (browser me kholein) aur
+ * (2) POS app ka LICENSE_ENDPOINT hai.
+ *
+ * Kaam:
+ *  - License API (POS app ke liye): POST action=activate / check
+ *  - Admin panel (Akbar ke liye): doGet() se HTML page — passcode login,
+ *    client list, nayi key banana, revoke / extend / PC reset / delete.
+ *  - VIP dashboard (20 Nov 2026): KPI cards, graphs (activations, type
+ *    donut, status bars), expiry alerts aur WhatsApp renewal reminders —
+ *    sab adminList() ke data se, koi naya server call nahi.
+ *  - Data: "Agri Mall POS Licenses" Google Sheet (aap ke account me rehti
+ *    hai). Script usi sheet se bound ho to wahi use hoti hai, warna naam
+ *    se dhoond kar — na mile to nayi bana leta hai.
+ *
+ * Key format: ASPOS-XXXX-XXXX-XXXX-XXXX — 4th group pehle 3 ka checksum
+ * hai (yehi algorithm app me bhi hai: modules/license.js). Koi trial nahi.
+ * Types: "year" (activation + 365 din) aur "lifetime" (koi expiry nahi).
+ * Expiry par app ki billing band ho jati hai, purana data dikhta rehta hai.
+ *
+ * Koi kharcha nahi: Apps Script + Sheets dono free hain, koi API key ya
+ * Client ID nahi chahiye.
+ */
+
+var SHEET_NAME = 'Agri Mall POS Licenses';
+var TAB_NAME = 'Licenses';
+var HEADERS = ['key', 'type', 'status', 'shopName', 'owner', 'phone', 'machineId', 'activatedAt', 'expiresAt', 'lastCheck', 'notes'];
+var COLS = { key: 1, type: 2, status: 3, shopName: 4, owner: 5, phone: 6, machineId: 7, activatedAt: 8, expiresAt: 9, lastCheck: 10, notes: 11 };
+var KEY_ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
+var YEAR_MS = 365 * 86400000;
+
+/* ---------------- key format + checksum (app se match karta hai) ---------------- */
+function keyChecksum_(first12) {
+  var h = 7;
+  for (var i = 0; i < first12.length; i++) { h = (h * 31 + first12.charCodeAt(i)) % 1000003; }
+  var out = '', n = h;
+  for (var j = 0; j < 4; j++) { out += KEY_ALPH[n % 32]; n = Math.floor(n / 32); }
+  return out;
+}
+function makeKey_() {
+  var s = '';
+  for (var i = 0; i < 12; i++) s += KEY_ALPH[Math.floor(Math.random() * KEY_ALPH.length)];
+  return 'ASPOS-' + s.slice(0, 4) + '-' + s.slice(4, 8) + '-' + s.slice(8, 12) + '-' + keyChecksum_(s);
+}
+function keyFormatValid_(key) {
+  return /^ASPOS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(key || '');
+}
+
+/* ---------------- sheet access ---------------- */
+function getSpreadsheet_() {
+  var ss = null;
+  try { ss = SpreadsheetApp.getActiveSpreadsheet(); } catch (e) { ss = null; }
+  if (ss) return ss;
+  var files = DriveApp.getFilesByName(SHEET_NAME);
+  if (files.hasNext()) return SpreadsheetApp.open(files.next());
+  return SpreadsheetApp.create(SHEET_NAME);
+}
+function getSheet_() {
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(TAB_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(TAB_NAME);
+    sh.appendRow(HEADERS);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function findRow_(key) {
+  var data = getSheet_().getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0] || '').toUpperCase().trim() === key) return { row: i + 1, values: data[i] };
+  }
+  return null;
+}
+function updateRow_(rowNum, fields) {
+  var sh = getSheet_();
+  for (var k in fields) {
+    if (COLS[k]) sh.getRange(rowNum, COLS[k]).setValue(fields[k] == null ? '' : fields[k]);
+  }
+}
+function jsonOut_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ---------------- license API (POS app calls this) ---------------- */
+function doPost(e) {
+  var out;
+  try {
+    var req = JSON.parse(e.postData.contents);
+    if (req.action === 'activate') out = apiActivate(req);
+    else if (req.action === 'check') out = apiCheck(req);
+    else out = { ok: false, error: 'Unknown action: ' + req.action };
+  } catch (err) {
+    out = { ok: false, error: 'Server error: ' + err };
+  }
+  return jsonOut_(out);
+}
+
+function apiActivate(req) {
+  var key = String(req.key || '').toUpperCase().trim();
+  if (!keyFormatValid_(key)) return { ok: false, error: 'Key ka format ghalat hai.' };
+  var row = findRow_(key);
+  if (!row) return { ok: false, error: 'Ye key nahi mili — key dobara check karein ya Akbar se rabta karein.' };
+  var v = row.values;
+  var status = v[2];
+  if (status === 'revoked') return { ok: false, status: 'revoked', error: 'Ye license revoke ho gayi hai.' };
+  if (status === 'active') {
+    // Dobara activation (reinstall): usi PC par OK, doosre PC par mana.
+    if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
+      return { ok: false, status: 'expired', type: v[1], expiresAt: Number(v[8]), error: 'License expire ho gayi hai.' };
+    if (v[6] && v[6] !== String(req.machineId || ''))
+      return { ok: false, error: 'Ye key doosre computer par activate hai — Akbar se PC reset karwayein.' };
+    return { ok: true, type: v[1], activatedAt: Number(v[7] || 0), expiresAt: v[8] ? Number(v[8]) : null };
+  }
+  // status 'issued' -> pehli activation
+  var now = Date.now();
+  var exp = v[1] === 'lifetime' ? null : now + YEAR_MS;
+  updateRow_(row.row, { status: 'active', machineId: String(req.machineId || ''), activatedAt: now, expiresAt: exp, lastCheck: now });
+  return { ok: true, type: v[1], activatedAt: now, expiresAt: exp };
+}
+
+function apiCheck(req) {
+  var key = String(req.key || '').toUpperCase().trim();
+  var row = findRow_(key);
+  if (!row) return { ok: false, error: 'Key nahi mili.' };
+  var v = row.values;
+  if (v[2] === 'revoked') return { ok: false, status: 'revoked', error: 'License revoke ho gayi hai.' };
+  if (v[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui.' };
+  if (v[6] && v[6] !== String(req.machineId || ''))
+    return { ok: false, error: 'Ye key doosre computer par activate hai.' };
+  if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
+    return { ok: false, status: 'expired', type: v[1], expiresAt: Number(v[8]), error: 'License expire ho gayi hai.' };
+  var upd = { lastCheck: Date.now() };
+  if (!v[6] && req.machineId) upd.machineId = String(req.machineId); // PC reset ke baad dobara bind
+  updateRow_(row.row, upd);
+  var daysLeft = v[1] === 'lifetime' ? null : Math.ceil((Number(v[8]) - Date.now()) / 86400000);
+  return { ok: true, status: 'active', type: v[1], expiresAt: v[8] ? Number(v[8]) : null, daysLeft: daysLeft };
+}
+
+/* ---------------- admin panel (google.script.run) ---------------- */
+function adminState() {
+  return { passcodeSet: !!PropertiesService.getScriptProperties().getProperty('ADMIN_PASSCODE') };
+}
+function adminSetPasscode(pass) {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('ADMIN_PASSCODE')) return { ok: false, error: 'Passcode pehle se set hai.' };
+  if (!pass || String(pass).length < 4) return { ok: false, error: 'Passcode kam az kam 4 harf ka ho.' };
+  props.setProperty('ADMIN_PASSCODE', String(pass));
+  return { ok: true };
+}
+function adminCheckPass_(pass) {
+  var saved = PropertiesService.getScriptProperties().getProperty('ADMIN_PASSCODE');
+  return !!saved && String(pass) === saved;
+}
+function adminLogin(pass) { return { ok: adminCheckPass_(pass) }; }
+function adminChangePasscode(oldPass, newPass) {
+  if (!adminCheckPass_(oldPass)) return { ok: false, error: 'Purana passcode ghalat hai.' };
+  if (!newPass || String(newPass).length < 4) return { ok: false, error: 'Naya passcode kam az kam 4 harf ka ho.' };
+  PropertiesService.getScriptProperties().setProperty('ADMIN_PASSCODE', String(newPass));
+  return { ok: true };
+}
+// Passcode bhool jayein to: Apps Script editor me is function ko select kar ke
+// Run dabayein — passcode delete ho jayega, panel dobara naya banane ko kahega.
+function resetAdminPasscode() {
+  PropertiesService.getScriptProperties().deleteProperty('ADMIN_PASSCODE');
+}
+function adminList(pass) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var data = getSheet_().getDataRange().getValues();
+  var clients = [];
+  var now = Date.now();
+  for (var i = 1; i < data.length; i++) {
+    var v = data[i];
+    if (!v[0]) continue;
+    var status = v[2];
+    var daysLeft = null;
+    if (status === 'active' && v[1] !== 'lifetime' && v[8]) {
+      daysLeft = Math.ceil((Number(v[8]) - now) / 86400000);
+      if (daysLeft < 0) status = 'expired';
+    }
+    clients.push({
+      key: v[0], type: v[1], status: status,
+      shopName: v[3] || '', owner: v[4] || '', phone: v[5] || '',
+      machineBound: !!v[6],
+      activatedAt: v[7] ? Number(v[7]) : null,
+      expiresAt: v[8] ? Number(v[8]) : null,
+      lastCheck: v[9] ? Number(v[9]) : null,
+      daysLeft: daysLeft, notes: v[10] || ''
+    });
+  }
+  return { ok: true, clients: clients };
+}
+function adminIssue(pass, data) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var shop = String((data && data.shopName) || '').trim();
+  if (!shop) return { ok: false, error: 'Shop Name zaroori hai.' };
+  var type = (data && data.type === 'lifetime') ? 'lifetime' : 'year';
+  var key = makeKey_();
+  while (findRow_(key)) key = makeKey_(); // collision (tareeban namumkin)
+  getSheet_().appendRow([key, type, 'issued', shop,
+    String(data.owner || '').trim(), String(data.phone || '').trim(),
+    '', '', '', '', String(data.notes || '').trim()]);
+  return { ok: true, key: key };
+}
+function adminRevoke(pass, key) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var row = findRow_(String(key || '').toUpperCase().trim());
+  if (!row) return { ok: false, error: 'Key nahi mili.' };
+  if (row.values[2] === 'revoked') return { ok: false, error: 'Ye license pehle se revoke hai.' };
+  updateRow_(row.row, { status: 'revoked' });
+  return { ok: true };
+}
+function adminExtend(pass, key) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var row = findRow_(String(key || '').toUpperCase().trim());
+  if (!row) return { ok: false, error: 'Key nahi mili.' };
+  if (row.values[2] === 'revoked') return { ok: false, error: 'Revoke hui license extend nahi hoti.' };
+  if (row.values[1] === 'lifetime') return { ok: false, error: 'Lifetime license hai — extend ki zaroorat nahi.' };
+  if (row.values[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui — pehle client activate kare, phir extend hogi.' };
+  var now = Date.now();
+  var exp = Math.max(Number(row.values[8] || 0), now) + YEAR_MS;
+  updateRow_(row.row, { expiresAt: exp, lastCheck: now });
+  return { ok: true, expiresAt: exp };
+}
+function adminResetMachine(pass, key) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var row = findRow_(String(key || '').toUpperCase().trim());
+  if (!row) return { ok: false, error: 'Key nahi mili.' };
+  if (row.values[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui.' };
+  updateRow_(row.row, { machineId: '' });
+  return { ok: true };
+}
+function adminDelete(pass, key) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var row = findRow_(String(key || '').toUpperCase().trim());
+  if (!row) return { ok: false, error: 'Key nahi mili.' };
+  getSheet_().deleteRow(row.row);
+  return { ok: true };
+}
+
+/* ---------------- web app entry: ping (health check) ya admin panel ---------------- */
+function doGet(e) {
+  var action = (e && e.parameter && e.parameter.action) || '';
+  if (action === 'ping') {
+    return jsonOut_({ ok: true, service: 'agri-mall-pos-license', time: Date.now() });
+  }
+  return HtmlService.createHtmlOutput(PANEL_HTML)
+    .setTitle('Agri Mall POS — License Admin');
+}
+
+/* ---------------- admin panel page (Akbar ke liye) ----------------
+   NOTE: is template literal ke andar backtick (`) ya ${...} use NA karein. */
+var PANEL_HTML = `<!DOCTYPE html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agri Mall POS — License Admin</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:Arial,sans-serif;background:#EDF2ED;color:#10231A}
+  .wrap{max-width:960px;margin:0 auto;padding:16px}
+  h1{font-size:20px;color:#0E5C3F} h2{font-size:16px;color:#0E5C3F;margin:18px 0 8px}
+  .card{background:#fff;border-radius:12px;padding:16px;margin-bottom:14px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+  label{display:block;font-size:13px;color:#64748B;margin:8px 0 4px}
+  input,select{width:100%;padding:10px;border:1px solid #CBD5CB;border-radius:8px;font-size:15px}
+  .btn{display:inline-block;padding:10px 16px;border:0;border-radius:8px;font-size:15px;font-weight:700;cursor:pointer}
+  .btn-green{background:#15803D;color:#fff} .btn-blue{background:#2563EB;color:#fff}
+  .btn-amber{background:#D97706;color:#fff} .btn-red{background:#DC2626;color:#fff}
+  .btn-ghost{background:#E2E8E2;color:#10231A}
+  .btn-sm{padding:6px 10px;font-size:13px;margin:2px}
+  .tblwrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:8px;border-bottom:1px solid #E2E8E2;text-align:left;white-space:nowrap}
+  th{color:#64748B;font-size:12px}
+  .badge{display:inline-block;padding:3px 8px;border-radius:20px;font-size:12px;font-weight:700}
+  .b-active{background:#DCFCE7;color:#166534} .b-issued{background:#E2E8E2;color:#475569}
+  .b-expired{background:#FEE2E2;color:#991B1B} .b-revoked{background:#450A0A;color:#FECACA}
+  .hidden{display:none!important}
+  .keybox{background:#F0FDF4;border:1px solid #86EFAC;border-radius:10px;padding:12px;font-size:17px;font-weight:700;word-break:break-all}
+  .small{font-size:13px;color:#64748B}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+  .kpi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  .kpi{background:#F8FAF8;border-left:5px solid #15803D;border-radius:10px;padding:12px}
+  .kpi .num{font-size:28px;font-weight:700;line-height:1.1}
+  .kpi .lbl{font-size:12px;color:#64748B;margin-top:4px}
+  .kpi.red{border-color:#DC2626} .kpi.red .num{color:#991B1B}
+  .kpi.amber{border-color:#D97706} .kpi.amber .num{color:#92400E}
+  .kpi.gold{border-color:#D97706}
+  .kpi.grey{border-color:#94A3B8}
+  .alert-row{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#FEF2F2;border:1px solid #FECACA;border-radius:10px;padding:10px 12px;margin-bottom:8px;flex-wrap:wrap}
+  .alert-row.amber{background:#FFFBEB;border-color:#FDE68A}
+  .alert-row .nm{font-weight:700}
+  .alert-row .dt{font-size:13px;color:#64748B}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:8px}
+  .dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+  .hbar{margin-bottom:8px}
+  .hbar .hlabel{display:flex;justify-content:space-between;font-size:13px;margin-bottom:3px}
+  .hbar .track{height:14px;background:#E2E8E2;border-radius:7px;overflow:hidden}
+  .hbar .fill{height:100%;border-radius:7px}
+  @media(max-width:600px){.grid{grid-template-columns:1fr}.kpi-grid{grid-template-columns:1fr 1fr}}
+</style></head>
+<body><div class="wrap">
+<h1>🔑 Agri Mall POS — License Admin</h1>
+
+<div id="login-view" class="card">
+  <div id="login-first" class="hidden">
+    <h2>Pehli dafa — Admin Passcode banayein</h2>
+    <p class="small">Ye passcode sirf aap ko pata hoga. Is se admin panel khulta hai.</p>
+    <label>Naya passcode (kam az kam 4 harf)</label><input id="np1" type="password">
+    <label>Dobara likhein</label><input id="np2" type="password">
+    <button class="btn btn-green" style="margin-top:12px" onclick="setPass()">Passcode Save Karein</button>
+  </div>
+  <div id="login-normal" class="hidden">
+    <h2>Admin Login</h2>
+    <label>Passcode</label><input id="pass" type="password" onkeydown="if(event.key==='Enter')doLogin()">
+    <button class="btn btn-green" style="margin-top:12px" onclick="doLogin()">Login</button>
+  </div>
+  <p class="small" id="login-msg"></p>
+</div>
+
+<div id="main-view" class="hidden">
+  <div class="card">
+    <h2 style="margin-top:0">📊 Dashboard</h2>
+    <div class="kpi-grid" id="kpi-row"></div>
+  </div>
+
+  <div class="card" id="alerts-card">
+    <h2 style="margin-top:0">⚠️ Alerts</h2>
+    <div id="alerts-list"></div>
+  </div>
+
+  <div class="card">
+    <h2 style="margin-top:0">📈 Activations — Aakhri 6 Maah</h2>
+    <div id="chart-month"></div>
+  </div>
+
+  <div class="card">
+    <div class="grid">
+      <div>
+        <h2 style="margin-top:0">License Type</h2>
+        <div id="chart-donut"></div>
+        <div class="legend" id="donut-legend"></div>
+      </div>
+      <div>
+        <h2 style="margin-top:0">Status</h2>
+        <div id="chart-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="remind-card">
+    <h2 style="margin-top:0">🔔 Renewal Reminders (8–30 din)</h2>
+    <p class="small">Har client ka WhatsApp button alag hai — message khud bhejein, koi auto-send nahi hota. 7 din ya kam walon ke liye Alerts upar dekhein.</p>
+    <div id="remind-list"></div>
+  </div>
+
+  <div class="card">
+    <h2>Nayi License Key banayein</h2>
+    <div class="grid">
+      <div><label>Shop Name *</label><input id="f-shop" placeholder="e.g. Ahmed Agro Traders"></div>
+      <div><label>Owner Name</label><input id="f-owner" placeholder="e.g. Ahmed Khan"></div>
+      <div><label>Phone (WhatsApp)</label><input id="f-phone" placeholder="0300-1234567"></div>
+      <div><label>License Type</label><select id="f-type"><option value="year">1-Year</option><option value="lifetime">Lifetime</option></select></div>
+    </div>
+    <label>Notes (optional)</label><input id="f-notes" placeholder="e.g. advance paid">
+    <button class="btn btn-green" style="margin-top:12px" onclick="issueKey()">Key banayein</button>
+    <div id="newkey" class="hidden" style="margin-top:12px">
+      <div class="keybox" id="newkey-text"></div>
+      <div style="margin-top:8px">
+        <button class="btn btn-blue btn-sm" onclick="copyKey()">Copy Key</button>
+        <button class="btn btn-green btn-sm" onclick="waKey()">WhatsApp par bhejein</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Clients (<span id="ccount">0</span>)</h2>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <input id="search" placeholder="Shop / owner / key se dhoondein..." oninput="render()" style="flex:1;min-width:200px">
+      <button class="btn btn-ghost" onclick="load()">↻ Refresh</button>
+      <button class="btn btn-ghost" onclick="changePass()">Passcode badlein</button>
+    </div>
+    <div class="tblwrap" style="margin-top:10px"><table>
+      <tr><th>Shop</th><th>Owner / Phone</th><th>Key</th><th>Type</th><th>Status</th><th>Expiry</th><th>Din baaki</th><th>PC</th><th>Action</th></tr>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <p class="small" id="list-msg"></p>
+  </div>
+</div>
+</div>
+<script>
+var PASS = '';
+var CLIENTS = [];
+var LAST_KEY = '';
+var LAST_TYPE = '';
+var LAST_PHONE = '';
+function el(id){ return document.getElementById(id); }
+function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function fmtDate(ms){ if(!ms) return '—'; var d = new Date(Number(ms)); return d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear(); }
+function fail(e){ alert('Error: ' + (e && e.message ? e.message : e)); }
+function init(){
+  google.script.run.withSuccessHandler(function(r){
+    if(r.passcodeSet){ el('login-normal').classList.remove('hidden'); el('pass').focus(); }
+    else { el('login-first').classList.remove('hidden'); el('np1').focus(); }
+  }).withFailureHandler(fail).adminState();
+}
+function setPass(){
+  var a = el('np1').value, b = el('np2').value;
+  if(a.length < 4){ el('login-msg').textContent = 'Passcode kam az kam 4 harf ka ho.'; return; }
+  if(a !== b){ el('login-msg').textContent = 'Dono passcode same nahi hain.'; return; }
+  google.script.run.withSuccessHandler(function(r){
+    if(!r.ok){ el('login-msg').textContent = r.error; return; }
+    PASS = a;
+    el('login-view').classList.add('hidden');
+    el('main-view').classList.remove('hidden');
+    load();
+  }).withFailureHandler(fail).adminSetPasscode(a);
+}
+function doLogin(){
+  var p = el('pass').value;
+  google.script.run.withSuccessHandler(function(r){
+    if(!r.ok){ el('login-msg').textContent = 'Ghalat passcode.'; return; }
+    PASS = p;
+    el('login-view').classList.add('hidden');
+    el('main-view').classList.remove('hidden');
+    load();
+  }).withFailureHandler(fail).adminLogin(p);
+}
+function load(){
+  google.script.run.withSuccessHandler(function(r){
+    if(!r.ok){ el('list-msg').textContent = r.error; return; }
+    CLIENTS = r.clients || [];
+    render();
+    renderDashboard();
+  }).withFailureHandler(fail).adminList(PASS);
+}
+/* ---------------- VIP dashboard (KPI + graphs + alerts + reminders) ----------------
+   Sirf CLIENTS data use karta hai (adminList se) — koi naya server call nahi. */
+var MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function dashStats(){
+  var s = { total: CLIENTS.length, active: 0, issued: 0, exp7: 0, exp30: 0, expired: 0, revoked: 0, lifetime: 0, year: 0 };
+  CLIENTS.forEach(function(c){
+    if (c.type === 'lifetime') s.lifetime++; else s.year++;
+    if (c.status === 'active') {
+      s.active++;
+      if (c.daysLeft != null) { if (c.daysLeft <= 7) s.exp7++; if (c.daysLeft <= 30) s.exp30++; }
+    }
+    else if (c.status === 'issued') s.issued++;
+    else if (c.status === 'expired') s.expired++;
+    else if (c.status === 'revoked') s.revoked++;
+  });
+  return s;
+}
+function kpiCard(num, label, cls){
+  return '<div class="kpi ' + (cls || '') + '"><div class="num">' + num + '</div><div class="lbl">' + label + '</div></div>';
+}
+function monthBuckets(){
+  var now = new Date();
+  var months = [];
+  for (var i = 5; i >= 0; i--) {
+    var d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    months.push({ y: d.getFullYear(), m: d.getMonth(), label: MONTHS_SHORT[d.getMonth()] + ' ' + String(d.getFullYear()).slice(2), count: 0 });
+  }
+  CLIENTS.forEach(function(c){
+    if (!c.activatedAt) return;
+    var d = new Date(c.activatedAt);
+    for (var j = 0; j < months.length; j++) {
+      if (months[j].y === d.getFullYear() && months[j].m === d.getMonth()) { months[j].count++; break; }
+    }
+  });
+  return months;
+}
+function svgBars(months){
+  var max = 0;
+  months.forEach(function(m){ if (m.count > max) max = m.count; });
+  if (max === 0) max = 1;
+  var W = 600, H = 190, base = 160, bw = 60, gap = 40;
+  var s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" style="max-width:640px" role="img">';
+  s += '<line x1="0" y1="' + base + '" x2="' + W + '" y2="' + base + '" stroke="#CBD5CB" stroke-width="1"/>';
+  months.forEach(function(m, i){
+    var h = Math.round((m.count / max) * 120);
+    var x = 20 + i * (bw + gap);
+    var y = base - h;
+    s += '<rect x="' + x + '" y="' + y + '" width="' + bw + '" height="' + h + '" rx="6" fill="#15803D"/>';
+    s += '<text x="' + (x + bw / 2) + '" y="' + (y - 6) + '" text-anchor="middle" font-size="15" font-weight="700" fill="#10231A">' + m.count + '</text>';
+    s += '<text x="' + (x + bw / 2) + '" y="' + (base + 20) + '" text-anchor="middle" font-size="13" fill="#64748B">' + m.label + '</text>';
+  });
+  s += '</svg>';
+  return s;
+}
+function svgDonut(lifetime, year){
+  var total = lifetime + year;
+  var C = 251.33;
+  var lp = total ? (lifetime / total) : 0;
+  var ld = (C * lp).toFixed(1);
+  var s = '<svg viewBox="0 0 100 100" width="130" height="130" role="img">';
+  if (total === 0) {
+    s += '<circle cx="50" cy="50" r="40" fill="none" stroke="#E2E8E2" stroke-width="18"/>';
+  } else {
+    s += '<circle cx="50" cy="50" r="40" fill="none" stroke="#15803D" stroke-width="18"/>';
+    if (lifetime > 0) s += '<circle cx="50" cy="50" r="40" fill="none" stroke="#D97706" stroke-width="18" stroke-dasharray="' + ld + ' ' + C + '" transform="rotate(-90 50 50)"/>';
+  }
+  s += '<text x="50" y="47" text-anchor="middle" font-size="16" font-weight="700" fill="#10231A">' + total + '</text>';
+  s += '<text x="50" y="62" text-anchor="middle" font-size="9" fill="#64748B">Clients</text>';
+  s += '</svg>';
+  return s;
+}
+function statusBars(s){
+  var total = s.total || 1;
+  var rows = [
+    { label: 'Active', n: s.active, color: '#15803D' },
+    { label: 'Issued', n: s.issued, color: '#94A3B8' },
+    { label: 'Expired', n: s.expired, color: '#DC2626' },
+    { label: 'Revoked', n: s.revoked, color: '#450A0A' }
+  ];
+  var h = '';
+  rows.forEach(function(r){
+    var pct = Math.round((r.n / total) * 100);
+    h += '<div class="hbar"><div class="hlabel"><span>' + r.label + '</span><b>' + r.n + ' (' + pct + '%)</b></div>' +
+      '<div class="track"><div class="fill" style="width:' + pct + '%;background:' + r.color + '"></div></div></div>';
+  });
+  return h;
+}
+function shortKey(key){ return String(key || '').slice(0, 14) + '…'; }
+function waReminder(key){
+  var c = null;
+  CLIENTS.forEach(function(x){ if (x.key === key) c = x; });
+  if (!c) return;
+  var msg;
+  if (c.status === 'expired') {
+    msg = 'Assalam o Alaikum! Aap ki Agri Mall POS license (' + c.shopName + ') expire ho gayi hai. Renew karne ke liye rabta karein — Akbar Sons Agro Traders.';
+  } else {
+    msg = 'Assalam o Alaikum! Aap ki Agri Mall POS license (' + c.shopName + ') ' + c.daysLeft + ' din mein expire ho rahi hai (' + fmtDate(c.expiresAt) + '). Renew karne ke liye rabta karein — Akbar Sons Agro Traders.';
+  }
+  var n = waNum(c.phone);
+  window.open('https://wa.me/' + (n ? n : '') + '?text=' + encodeURIComponent(msg), '_blank');
+}
+function renderDashboard(){
+  var s = dashStats();
+  el('kpi-row').innerHTML =
+    kpiCard(s.total, 'Total Clients', '') +
+    kpiCard(s.active, 'Active', '') +
+    kpiCard(s.issued, 'Issued (activate nahi hui)', 'grey') +
+    kpiCard(s.exp7, '7 din mein expire', 'red') +
+    kpiCard(s.exp30, '30 din mein expire', 'amber') +
+    kpiCard(s.expired, 'Expired', 'red') +
+    kpiCard(s.revoked, 'Revoked', 'grey') +
+    kpiCard(s.lifetime, 'Lifetime', 'gold');
+  // Alerts: expired + 7 din ya kam mein expire — sab se pehle sab se urgent
+  var alerts = CLIENTS.filter(function(c){
+    return c.status === 'expired' || (c.status === 'active' && c.daysLeft != null && c.daysLeft <= 7);
+  }).sort(function(a, b){ return (a.daysLeft == null ? 999 : a.daysLeft) - (b.daysLeft == null ? 999 : b.daysLeft); });
+  var ah = '';
+  if (alerts.length === 0) {
+    ah = '<p class="small" style="color:#166534">✅ Koi alert nahi — sab licenses theek hain.</p>';
+  } else {
+    alerts.forEach(function(c){
+      var urgent = c.status === 'expired' || c.daysLeft <= 3;
+      var txt = c.status === 'expired' ? 'Expire ho gayi (' + fmtDate(c.expiresAt) + ')' : c.daysLeft + ' din baaki — ' + fmtDate(c.expiresAt);
+      ah += '<div class="alert-row' + (urgent ? '' : ' amber') + '"><div><div class="nm">' + esc(c.shopName) + '</div>' +
+        '<div class="dt">' + esc(shortKey(c.key)) + ' · ' + txt + '</div></div>' +
+        '<button class="btn btn-green btn-sm" onclick="waReminder(\\'' + c.key + '\\')">WhatsApp Reminder</button></div>';
+    });
+  }
+  el('alerts-list').innerHTML = ah;
+  // Graphs
+  el('chart-month').innerHTML = svgBars(monthBuckets());
+  el('chart-donut').innerHTML = svgDonut(s.lifetime, s.year);
+  el('donut-legend').innerHTML = '<span><span class="dot" style="background:#15803D"></span>1-Year: <b>' + s.year + '</b></span>' +
+    '<span><span class="dot" style="background:#D97706"></span>Lifetime: <b>' + s.lifetime + '</b></span>';
+  el('chart-status').innerHTML = statusBars(s);
+  // Reminders: 8-30 din mein expire
+  var rems = CLIENTS.filter(function(c){
+    return c.status === 'active' && c.daysLeft != null && c.daysLeft > 7 && c.daysLeft <= 30;
+  }).sort(function(a, b){ return a.daysLeft - b.daysLeft; });
+  var rh = '';
+  if (rems.length === 0) {
+    rh = '<p class="small">Koi reminder baaki nahi.</p>';
+  } else {
+    rems.forEach(function(c){
+      rh += '<div class="alert-row amber"><div><div class="nm">' + esc(c.shopName) + '</div>' +
+        '<div class="dt">' + esc(shortKey(c.key)) + ' · ' + c.daysLeft + ' din baaki — ' + fmtDate(c.expiresAt) + '</div></div>' +
+        '<button class="btn btn-green btn-sm" onclick="waReminder(\\'' + c.key + '\\')">WhatsApp Reminder</button></div>';
+    });
+  }
+  el('remind-list').innerHTML = rh;
+}
+function render(){
+  var q = (el('search').value || '').toLowerCase();
+  var rows = '';
+  var n = 0;
+  CLIENTS.forEach(function(c){
+    var hay = ((c.shopName||'') + ' ' + (c.owner||'') + ' ' + (c.key||'') + ' ' + (c.phone||'')).toLowerCase();
+    if(q && hay.indexOf(q) < 0) return;
+    n++;
+    var badge = c.status === 'active' ? 'b-active' : c.status === 'issued' ? 'b-issued' : c.status === 'expired' ? 'b-expired' : 'b-revoked';
+    var label = c.status === 'active' ? 'Active' : c.status === 'issued' ? 'Issued' : c.status === 'expired' ? 'Expired' : 'Revoked';
+    rows += '<tr><td><b>' + esc(c.shopName) + '</b></td><td>' + esc(c.owner) + '<br><span class="small">' + esc(c.phone) + '</span></td>' +
+      '<td style="font-family:monospace;font-size:12px">' + esc(c.key) + '</td>' +
+      '<td>' + (c.type === 'lifetime' ? 'Lifetime' : '1-Year') + '</td>' +
+      '<td><span class="badge ' + badge + '">' + label + '</span></td>' +
+      '<td>' + fmtDate(c.expiresAt) + '</td>' +
+      '<td>' + (c.daysLeft == null ? '—' : c.daysLeft) + '</td>' +
+      '<td>' + (c.machineBound ? '✓' : '—') + '</td>' +
+      '<td><button class="btn btn-green btn-sm" onclick="waClient(\\'' + c.key + '\\')">WhatsApp</button>' +
+      (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" onclick="extendKey(\\'' + c.key + '\\')">+1 Year</button>' : '') +
+      '<button class="btn btn-blue btn-sm" onclick="resetMachine(\\'' + c.key + '\\')">PC Reset</button>' +
+      '<button class="btn btn-red btn-sm" onclick="revokeKey(\\'' + c.key + '\\')">Revoke</button>' +
+      '<button class="btn btn-ghost btn-sm" onclick="deleteKey(\\'' + c.key + '\\')">Delete</button></td></tr>';
+  });
+  el('rows').innerHTML = rows || '<tr><td colspan="9" class="small">Koi client nahi hai.</td></tr>';
+  el('ccount').textContent = n;
+}
+function issueKey(){
+  var shop = el('f-shop').value.trim();
+  if(!shop){ alert('Shop Name zaroori hai.'); return; }
+  var data = { shopName: shop, owner: el('f-owner').value.trim(), phone: el('f-phone').value.trim(), type: el('f-type').value, notes: el('f-notes').value.trim() };
+  google.script.run.withSuccessHandler(function(r){
+    if(!r.ok){ alert(r.error); return; }
+    LAST_KEY = r.key; LAST_TYPE = data.type; LAST_PHONE = data.phone;
+    el('newkey-text').textContent = r.key + ' (' + (data.type === 'lifetime' ? 'Lifetime' : '1-Year') + ')';
+    el('newkey').classList.remove('hidden');
+    el('f-shop').value = ''; el('f-owner').value = ''; el('f-phone').value = ''; el('f-notes').value = '';
+    load();
+  }).withFailureHandler(fail).adminIssue(PASS, data);
+}
+function copyKey(){
+  var t = LAST_KEY;
+  if(navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(t).then(function(){ alert('Key copy ho gayi.'); }); }
+  else { prompt('Key copy karein:', t); }
+}
+function waNum(phone){
+  var d = String(phone || '').replace(/\\D/g, '');
+  if(d.indexOf('92') === 0) return d;
+  if(d.charAt(0) === '0') return '92' + d.slice(1);
+  if(d.length === 10 && d.charAt(0) === '3') return '92' + d;
+  return d;
+}
+function waText(key, type){
+  return 'Assalam o Alaikum! Aap ki Agri Mall POS license key ye hai: ' + key + ' (' + (type === 'lifetime' ? 'Lifetime' : '1-Year') + '). App kholein, ye key dalein aur Activate dabayein. Koi masla ho to rabta karein — Akbar Sons Agro Traders.';
+}
+function waKey(){
+  var n = waNum(LAST_PHONE);
+  var url = 'https://wa.me/' + (n ? n : '') + '?text=' + encodeURIComponent(waText(LAST_KEY, LAST_TYPE));
+  window.open(url, '_blank');
+}
+function waClient(key){
+  var c = null;
+  CLIENTS.forEach(function(x){ if(x.key === key) c = x; });
+  if(!c) return;
+  var n = waNum(c.phone);
+  var url = 'https://wa.me/' + (n ? n : '') + '?text=' + encodeURIComponent(waText(c.key, c.type));
+  window.open(url, '_blank');
+}
+function extendKey(key){
+  if(!confirm('Is license ko 1 saal extend karein?')) return;
+  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else { alert('Extend ho gayi — nayi expiry: ' + fmtDate(r.expiresAt)); load(); } }).withFailureHandler(fail).adminExtend(PASS, key);
+}
+function resetMachine(key){
+  if(!confirm('Is client ka PC reset karein? (Naye computer par activate ho jayegi)')) return;
+  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else { alert('PC reset ho gaya.'); load(); } }).withFailureHandler(fail).adminResetMachine(PASS, key);
+}
+function revokeKey(key){
+  if(!confirm('Is license ko REVOKE karein? Client ki app band ho jayegi.')) return;
+  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else load(); }).withFailureHandler(fail).adminRevoke(PASS, key);
+}
+function deleteKey(key){
+  if(!confirm('Is client ko delete karein? Ye wapas nahi aayega.')) return;
+  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else load(); }).withFailureHandler(fail).adminDelete(PASS, key);
+}
+function changePass(){
+  var oldP = prompt('Purana passcode likhein:');
+  if(oldP == null) return;
+  var np = prompt('Naya passcode likhein (kam az kam 4 harf):');
+  if(np == null) return;
+  google.script.run.withSuccessHandler(function(r){
+    if(!r.ok){ alert(r.error); return; }
+    PASS = np;
+    alert('Passcode badal gaya.');
+  }).withFailureHandler(fail).adminChangePasscode(oldP, np);
+}
+init();
+</script>
+</body></html>`;
