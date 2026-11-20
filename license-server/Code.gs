@@ -14,6 +14,11 @@
  *  - VIP dashboard (20 Nov 2026): KPI cards, graphs (activations, type
  *    donut, status bars), expiry alerts aur WhatsApp renewal reminders —
  *    sab adminList() ke data se, koi naya server call nahi.
+ *  - v2 (20 Nov 2026): admin panel ab google.script.run ki bajaye seedha
+ *    isi /exec URL ko fetch POST karta hai (doPost action=admin) — pehla
+ *    tareeqa har browser me khaali page dikhata tha (login form kabhi load
+ *    nahi hota tha), naya tareeqa license API jaisa hai jo test shuda hai.
+ *    Panel me loading message + 15s timeout + retry button bhi hai.
  *  - Data: "Agri Mall POS Licenses" Google Sheet (aap ke account me rehti
  *    hai). Script usi sheet se bound ho to wahi use hoti hai, warna naam
  *    se dhoond kar — na mile to nayi bana leta hai.
@@ -94,11 +99,32 @@ function doPost(e) {
     var req = JSON.parse(e.postData.contents);
     if (req.action === 'activate') out = apiActivate(req);
     else if (req.action === 'check') out = apiCheck(req);
+    else if (req.action === 'admin') out = adminApi_(req);
     else out = { ok: false, error: 'Unknown action: ' + req.action };
   } catch (err) {
     out = { ok: false, error: 'Server error: ' + err };
   }
   return jsonOut_(out);
+}
+
+/* ---------------- admin API (panel fetch POST karta hai: action=admin) ----------------
+   Panel google.script.run use NAHI karta (wo har browser me khaali page deta
+   tha) — yehi doPost endpoint use hota hai jo license API ke liye test shuda
+   hai. Har op ke liye passcode body me aata hai (state/setPasscode ke ilawa). */
+function adminApi_(req) {
+  var op = req.op || '';
+  var pass = req.passcode || '';
+  if (op === 'state') return adminState();
+  if (op === 'setPasscode') return adminSetPasscode(req.newPass);
+  if (op === 'login') return adminLogin(pass);
+  if (op === 'changePasscode') return adminChangePasscode(req.oldPass, req.newPass);
+  if (op === 'list') return adminList(pass);
+  if (op === 'issue') return adminIssue(pass, req.data);
+  if (op === 'revoke') return adminRevoke(pass, req.key);
+  if (op === 'extend') return adminExtend(pass, req.key);
+  if (op === 'resetMachine') return adminResetMachine(pass, req.key);
+  if (op === 'delete') return adminDelete(pass, req.key);
+  return { ok: false, error: 'Unknown admin op: ' + op };
 }
 
 function apiActivate(req) {
@@ -142,7 +168,7 @@ function apiCheck(req) {
   return { ok: true, status: 'active', type: v[1], expiresAt: v[8] ? Number(v[8]) : null, daysLeft: daysLeft };
 }
 
-/* ---------------- admin panel (google.script.run) ---------------- */
+/* ---------------- admin functions (adminApi_ inhe call karta hai) ---------------- */
 function adminState() {
   return { passcodeSet: !!PropertiesService.getScriptProperties().getProperty('ADMIN_PASSCODE') };
 }
@@ -305,6 +331,15 @@ var PANEL_HTML = `<!DOCTYPE html>
 <h1>🔑 Agri Mall POS — License Admin</h1>
 
 <div id="login-view" class="card">
+  <div id="login-loading">
+    <h2>Server se rabta ho raha hai…</h2>
+    <p class="small">Zara ruken — admin panel load ho raha hai.</p>
+  </div>
+  <div id="login-error" class="hidden">
+    <h2>Server se rabta nahi ho raha</h2>
+    <p class="small" id="login-error-text"></p>
+    <button class="btn btn-green" style="margin-top:12px" onclick="init()">Dobara koshish karein</button>
+  </div>
   <div id="login-first" class="hidden">
     <h2>Pehli dafa — Admin Passcode banayein</h2>
     <p class="small">Ye passcode sirf aap ko pata hoga. Is se admin panel khulta hai.</p>
@@ -396,45 +431,74 @@ var CLIENTS = [];
 var LAST_KEY = '';
 var LAST_TYPE = '';
 var LAST_PHONE = '';
+var API_URL = 'https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec';
 function el(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmtDate(ms){ if(!ms) return '—'; var d = new Date(Number(ms)); return d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear(); }
 function fail(e){ alert('Error: ' + (e && e.message ? e.message : e)); }
+/* Panel server se fetch POST se baat karta hai (purana tareeqa nahi — wo
+   har browser me khaali page deta tha). text/plain rakha hai taake CORS
+   preflight na lage; 15 second me jawab na aaye to timeout. */
+function api(op, params, ok, onErr){
+  var body = { action: 'admin', op: op, passcode: PASS };
+  var p = params || {};
+  for (var k in p) body[k] = p[k];
+  var done = false;
+  var errFn = onErr || fail;
+  var timer = setTimeout(function(){
+    if (done) return; done = true;
+    errFn({ message: 'Server se jawab nahi aaya (15 second timeout) — internet check kar ke dobara koshish karein.' });
+  }, 15000);
+  fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) })
+    .then(function(r){ return r.json(); })
+    .then(function(res){ if (done) return; done = true; clearTimeout(timer); ok(res); })
+    .catch(function(e){ if (done) return; done = true; clearTimeout(timer); errFn(e); });
+}
 function init(){
-  google.script.run.withSuccessHandler(function(r){
+  el('login-first').classList.add('hidden');
+  el('login-normal').classList.add('hidden');
+  el('login-error').classList.add('hidden');
+  el('login-loading').classList.remove('hidden');
+  el('login-msg').textContent = '';
+  api('state', {}, function(r){
+    el('login-loading').classList.add('hidden');
     if(r.passcodeSet){ el('login-normal').classList.remove('hidden'); el('pass').focus(); }
     else { el('login-first').classList.remove('hidden'); el('np1').focus(); }
-  }).withFailureHandler(fail).adminState();
+  }, function(e){
+    el('login-loading').classList.add('hidden');
+    el('login-error-text').textContent = 'Error: ' + (e && e.message ? e.message : e);
+    el('login-error').classList.remove('hidden');
+  });
 }
 function setPass(){
   var a = el('np1').value, b = el('np2').value;
   if(a.length < 4){ el('login-msg').textContent = 'Passcode kam az kam 4 harf ka ho.'; return; }
   if(a !== b){ el('login-msg').textContent = 'Dono passcode same nahi hain.'; return; }
-  google.script.run.withSuccessHandler(function(r){
+  api('setPasscode', { newPass: a }, function(r){
     if(!r.ok){ el('login-msg').textContent = r.error; return; }
     PASS = a;
     el('login-view').classList.add('hidden');
     el('main-view').classList.remove('hidden');
     load();
-  }).withFailureHandler(fail).adminSetPasscode(a);
+  });
 }
 function doLogin(){
   var p = el('pass').value;
-  google.script.run.withSuccessHandler(function(r){
+  api('login', { passcode: p }, function(r){
     if(!r.ok){ el('login-msg').textContent = 'Ghalat passcode.'; return; }
     PASS = p;
     el('login-view').classList.add('hidden');
     el('main-view').classList.remove('hidden');
     load();
-  }).withFailureHandler(fail).adminLogin(p);
+  });
 }
 function load(){
-  google.script.run.withSuccessHandler(function(r){
+  api('list', {}, function(r){
     if(!r.ok){ el('list-msg').textContent = r.error; return; }
     CLIENTS = r.clients || [];
     render();
     renderDashboard();
-  }).withFailureHandler(fail).adminList(PASS);
+  });
 }
 /* ---------------- VIP dashboard (KPI + graphs + alerts + reminders) ----------------
    Sirf CLIENTS data use karta hai (adminList se) — koi naya server call nahi. */
@@ -617,14 +681,14 @@ function issueKey(){
   var shop = el('f-shop').value.trim();
   if(!shop){ alert('Shop Name zaroori hai.'); return; }
   var data = { shopName: shop, owner: el('f-owner').value.trim(), phone: el('f-phone').value.trim(), type: el('f-type').value, notes: el('f-notes').value.trim() };
-  google.script.run.withSuccessHandler(function(r){
+  api('issue', { data: data }, function(r){
     if(!r.ok){ alert(r.error); return; }
     LAST_KEY = r.key; LAST_TYPE = data.type; LAST_PHONE = data.phone;
     el('newkey-text').textContent = r.key + ' (' + (data.type === 'lifetime' ? 'Lifetime' : '1-Year') + ')';
     el('newkey').classList.remove('hidden');
     el('f-shop').value = ''; el('f-owner').value = ''; el('f-phone').value = ''; el('f-notes').value = '';
     load();
-  }).withFailureHandler(fail).adminIssue(PASS, data);
+  });
 }
 function copyKey(){
   var t = LAST_KEY;
@@ -656,30 +720,30 @@ function waClient(key){
 }
 function extendKey(key){
   if(!confirm('Is license ko 1 saal extend karein?')) return;
-  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else { alert('Extend ho gayi — nayi expiry: ' + fmtDate(r.expiresAt)); load(); } }).withFailureHandler(fail).adminExtend(PASS, key);
+  api('extend', { key: key }, function(r){ if(!r.ok) alert(r.error); else { alert('Extend ho gayi — nayi expiry: ' + fmtDate(r.expiresAt)); load(); } });
 }
 function resetMachine(key){
   if(!confirm('Is client ka PC reset karein? (Naye computer par activate ho jayegi)')) return;
-  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else { alert('PC reset ho gaya.'); load(); } }).withFailureHandler(fail).adminResetMachine(PASS, key);
+  api('resetMachine', { key: key }, function(r){ if(!r.ok) alert(r.error); else { alert('PC reset ho gaya.'); load(); } });
 }
 function revokeKey(key){
   if(!confirm('Is license ko REVOKE karein? Client ki app band ho jayegi.')) return;
-  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else load(); }).withFailureHandler(fail).adminRevoke(PASS, key);
+  api('revoke', { key: key }, function(r){ if(!r.ok) alert(r.error); else load(); });
 }
 function deleteKey(key){
   if(!confirm('Is client ko delete karein? Ye wapas nahi aayega.')) return;
-  google.script.run.withSuccessHandler(function(r){ if(!r.ok) alert(r.error); else load(); }).withFailureHandler(fail).adminDelete(PASS, key);
+  api('delete', { key: key }, function(r){ if(!r.ok) alert(r.error); else load(); });
 }
 function changePass(){
   var oldP = prompt('Purana passcode likhein:');
   if(oldP == null) return;
   var np = prompt('Naya passcode likhein (kam az kam 4 harf):');
   if(np == null) return;
-  google.script.run.withSuccessHandler(function(r){
+  api('changePasscode', { oldPass: oldP, newPass: np }, function(r){
     if(!r.ok){ alert(r.error); return; }
     PASS = np;
     alert('Passcode badal gaya.');
-  }).withFailureHandler(fail).adminChangePasscode(oldP, np);
+  });
 }
 init();
 </script>
