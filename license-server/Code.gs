@@ -19,6 +19,18 @@
  *    tareeqa har browser me khaali page dikhata tha (login form kabhi load
  *    nahi hota tha), naya tareeqa license API jaisa hai jo test shuda hai.
  *    Panel me loading message + 15s timeout + retry button bhi hai.
+ *  - v2.1 (20 Nov 2026): PASTE-PROOF fix — Apps Script editor me paste
+ *    karne par panel ke code se backslash ghayab ho jate hain, jis se
+ *    panel ka script toot jata tha aur loading par atka rehta tha. Is
+ *    liye POORI file me ab KOI backslash nahi hai: onclick handlers ki
+ *    jagah data-act + event delegation hai, aur waNum regex ki bajaye
+ *    digit-filter loop hai. Panel me comments bhi nahi hain (paste
+ *    unhe bhi mita deta hai). Server code me pehle se koi backslash
+ *    nahi tha, is liye API hamesha sahi chali.
+ *  - v3 (21 Nov 2026): professional SaaS dashboard — revenue settings
+ *    (Akbar khud prices set karta hai, koi price hardcode nahi), activity
+ *    feed (nayi "Activity" tab), renewals timeline, CSV export aur client
+ *    filters. Sab naya code bhi backslash-free hai (v2.1 wala rule).
  *  - Data: "Agri Mall POS Licenses" Google Sheet (aap ke account me rehti
  *    hai). Script usi sheet se bound ho to wahi use hoti hai, warna naam
  *    se dhoond kar — na mile to nayi bana leta hai.
@@ -38,6 +50,9 @@ var HEADERS = ['key', 'type', 'status', 'shopName', 'owner', 'phone', 'machineId
 var COLS = { key: 1, type: 2, status: 3, shopName: 4, owner: 5, phone: 6, machineId: 7, activatedAt: 8, expiresAt: 9, lastCheck: 10, notes: 11 };
 var KEY_ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
 var YEAR_MS = 365 * 86400000;
+var ACT_TAB_NAME = 'Activity';
+var ACT_HEADERS = ['time', 'action', 'shopName', 'key', 'detail'];
+var SETTINGS_PROP = 'SETTINGS';
 
 /* ---------------- key format + checksum (app se match karta hai) ---------------- */
 function keyChecksum_(first12) {
@@ -124,6 +139,9 @@ function adminApi_(req) {
   if (op === 'extend') return adminExtend(pass, req.key);
   if (op === 'resetMachine') return adminResetMachine(pass, req.key);
   if (op === 'delete') return adminDelete(pass, req.key);
+  if (op === 'getSettings') return adminGetSettings(pass);
+  if (op === 'saveSettings') return adminSaveSettings(pass, req.data);
+  if (op === 'activity') return adminActivity(pass);
   return { ok: false, error: 'Unknown admin op: ' + op };
 }
 
@@ -147,6 +165,7 @@ function apiActivate(req) {
   var now = Date.now();
   var exp = v[1] === 'lifetime' ? null : now + YEAR_MS;
   updateRow_(row.row, { status: 'active', machineId: String(req.machineId || ''), activatedAt: now, expiresAt: exp, lastCheck: now });
+  logActivity_('activated', v[3] || '', key, '');
   return { ok: true, type: v[1], activatedAt: now, expiresAt: exp };
 }
 
@@ -231,6 +250,7 @@ function adminIssue(pass, data) {
   getSheet_().appendRow([key, type, 'issued', shop,
     String(data.owner || '').trim(), String(data.phone || '').trim(),
     '', '', '', '', String(data.notes || '').trim()]);
+  logActivity_('issued', shop, key, type === 'lifetime' ? 'Lifetime' : '1-Year');
   return { ok: true, key: key };
 }
 function adminRevoke(pass, key) {
@@ -239,6 +259,7 @@ function adminRevoke(pass, key) {
   if (!row) return { ok: false, error: 'Key nahi mili.' };
   if (row.values[2] === 'revoked') return { ok: false, error: 'Ye license pehle se revoke hai.' };
   updateRow_(row.row, { status: 'revoked' });
+  logActivity_('revoked', row.values[3] || '', key, '');
   return { ok: true };
 }
 function adminExtend(pass, key) {
@@ -251,6 +272,7 @@ function adminExtend(pass, key) {
   var now = Date.now();
   var exp = Math.max(Number(row.values[8] || 0), now) + YEAR_MS;
   updateRow_(row.row, { expiresAt: exp, lastCheck: now });
+  logActivity_('extended', row.values[3] || '', key, 'nayi expiry ' + fmtDate_(exp));
   return { ok: true, expiresAt: exp };
 }
 function adminResetMachine(pass, key) {
@@ -259,6 +281,7 @@ function adminResetMachine(pass, key) {
   if (!row) return { ok: false, error: 'Key nahi mili.' };
   if (row.values[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui.' };
   updateRow_(row.row, { machineId: '' });
+  logActivity_('pc-reset', row.values[3] || '', key, '');
   return { ok: true };
 }
 function adminDelete(pass, key) {
@@ -266,7 +289,80 @@ function adminDelete(pass, key) {
   var row = findRow_(String(key || '').toUpperCase().trim());
   if (!row) return { ok: false, error: 'Key nahi mili.' };
   getSheet_().deleteRow(row.row);
+  logActivity_('deleted', row.values[3] || '', key, '');
   return { ok: true };
+}
+
+/* ---------------- v3: revenue settings + activity feed ----------------
+   Settings: { priceYear, priceLifetime } — Akbar panel me khud likhta hai,
+   koi price code me hardcode nahi hai. Script Properties me JSON string
+   ke tor par save hoti hain. Activity: har bara kaam (issue / activate /
+   revoke / extend / PC reset / delete) "Activity" tab me likha jata hai. */
+function readSettings_() {
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty(SETTINGS_PROP);
+    if (!raw) return { priceYear: null, priceLifetime: null };
+    var s = JSON.parse(raw);
+    return {
+      priceYear: (s.priceYear == null || s.priceYear === '') ? null : Number(s.priceYear),
+      priceLifetime: (s.priceLifetime == null || s.priceLifetime === '') ? null : Number(s.priceLifetime)
+    };
+  } catch (e) { return { priceYear: null, priceLifetime: null }; }
+}
+function adminGetSettings(pass) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  return { ok: true, settings: readSettings_() };
+}
+function adminSaveSettings(pass, data) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var s = { priceYear: null, priceLifetime: null };
+  if (data) {
+    if (data.priceYear != null && data.priceYear !== '') {
+      var y = Number(data.priceYear);
+      if (isNaN(y) || y < 0) return { ok: false, error: '1-Year price sahi number mein likhein.' };
+      s.priceYear = y;
+    }
+    if (data.priceLifetime != null && data.priceLifetime !== '') {
+      var l = Number(data.priceLifetime);
+      if (isNaN(l) || l < 0) return { ok: false, error: 'Lifetime price sahi number mein likhein.' };
+      s.priceLifetime = l;
+    }
+  }
+  PropertiesService.getScriptProperties().setProperty(SETTINGS_PROP, JSON.stringify(s));
+  return { ok: true, settings: s };
+}
+function getActivitySheet_() {
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(ACT_TAB_NAME);
+  if (!sh) {
+    sh = ss.insertSheet(ACT_TAB_NAME);
+    sh.appendRow(ACT_HEADERS);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function logActivity_(action, shopName, key, detail) {
+  try {
+    getActivitySheet_().appendRow([Date.now(), action, shopName || '', key || '', detail || '']);
+  } catch (e) { }
+}
+function fmtDate_(ms) {
+  if (!ms) return '';
+  var d = new Date(Number(ms));
+  return d.getDate() + '/' + (d.getMonth() + 1) + '/' + d.getFullYear();
+}
+function adminActivity(pass) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var sh = getSpreadsheet_().getSheetByName(ACT_TAB_NAME);
+  if (!sh) return { ok: true, activity: [] };
+  var data = sh.getDataRange().getValues();
+  var out = [];
+  for (var i = data.length - 1; i >= 1 && out.length < 30; i--) {
+    var v = data[i];
+    if (!v[0] && !v[1]) continue;
+    out.push({ time: Number(v[0]) || 0, action: v[1] || '', shopName: v[2] || '', key: v[3] || '', detail: v[4] || '' });
+  }
+  return { ok: true, activity: out };
 }
 
 /* ---------------- web app entry: ping (health check) ya admin panel ---------------- */
@@ -359,6 +455,7 @@ var PANEL_HTML = `<!DOCTYPE html>
   <div class="card">
     <h2 style="margin-top:0">📊 Dashboard</h2>
     <div class="kpi-grid" id="kpi-row"></div>
+    <p class="small" id="rev-hint"></p>
   </div>
 
   <div class="card" id="alerts-card">
@@ -391,6 +488,16 @@ var PANEL_HTML = `<!DOCTYPE html>
     <div id="remind-list"></div>
   </div>
 
+  <div class="card" id="renewals-card">
+    <h2 style="margin-top:0">📅 Renewals Timeline</h2>
+    <div id="renewals-list"></div>
+  </div>
+
+  <div class="card" id="activity-card">
+    <h2 style="margin-top:0">📋 Activity</h2>
+    <div id="activity-list"></div>
+  </div>
+
   <div class="card">
     <h2>Nayi License Key banayein</h2>
     <div class="grid">
@@ -411,11 +518,37 @@ var PANEL_HTML = `<!DOCTYPE html>
   </div>
 
   <div class="card">
+    <h2>Settings — Prices</h2>
+    <p class="small">Apni license prices yahan likhein — ye sirf dashboard ke revenue hisaab ke liye hain. Khaali chhor dein to revenue nahi dikhega.</p>
+    <div class="grid">
+      <div><label>1-Year price (Rs)</label><input id="s-year" type="number" min="0" placeholder="Rs mein likhein"></div>
+      <div><label>Lifetime price (Rs)</label><input id="s-life" type="number" min="0" placeholder="Rs mein likhein"></div>
+    </div>
+    <button class="btn btn-green" style="margin-top:12px" onclick="saveSettings()">Prices Save Karein</button>
+    <p class="small" id="settings-msg"></p>
+  </div>
+
+  <div class="card">
     <h2>Clients (<span id="ccount">0</span>)</h2>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
       <input id="search" placeholder="Shop / owner / key se dhoondein..." oninput="render()" style="flex:1;min-width:200px">
       <button class="btn btn-ghost" onclick="load()">↻ Refresh</button>
       <button class="btn btn-ghost" onclick="changePass()">Passcode badlein</button>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <select id="f-status" onchange="render()" style="flex:1;min-width:140px">
+        <option value="">Status: Sab</option>
+        <option value="active">Active</option>
+        <option value="issued">Issued</option>
+        <option value="expired">Expired</option>
+        <option value="revoked">Revoked</option>
+      </select>
+      <select id="f-type-filter" onchange="render()" style="flex:1;min-width:140px">
+        <option value="">Type: Sab</option>
+        <option value="year">1-Year</option>
+        <option value="lifetime">Lifetime</option>
+      </select>
+      <button class="btn btn-ghost" onclick="downloadCSV()">CSV download karein</button>
     </div>
     <div class="tblwrap" style="margin-top:10px"><table>
       <tr><th>Shop</th><th>Owner / Phone</th><th>Key</th><th>Type</th><th>Status</th><th>Expiry</th><th>Din baaki</th><th>PC</th><th>Action</th></tr>
@@ -428,6 +561,8 @@ var PANEL_HTML = `<!DOCTYPE html>
 <script>
 var PASS = '';
 var CLIENTS = [];
+var SETTINGS = { priceYear: null, priceLifetime: null };
+var ACTIVITY = [];
 var LAST_KEY = '';
 var LAST_TYPE = '';
 var LAST_PHONE = '';
@@ -436,9 +571,6 @@ function el(id){ return document.getElementById(id); }
 function esc(s){ return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
 function fmtDate(ms){ if(!ms) return '—'; var d = new Date(Number(ms)); return d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear(); }
 function fail(e){ alert('Error: ' + (e && e.message ? e.message : e)); }
-/* Panel server se fetch POST se baat karta hai (purana tareeqa nahi — wo
-   har browser me khaali page deta tha). text/plain rakha hai taake CORS
-   preflight na lage; 15 second me jawab na aaye to timeout. */
 function api(op, params, ok, onErr){
   var body = { action: 'admin', op: op, passcode: PASS };
   var p = params || {};
@@ -498,17 +630,21 @@ function load(){
     CLIENTS = r.clients || [];
     render();
     renderDashboard();
+    renderRenewals();
+    loadActivity();
+    api('getSettings', {}, function(s){
+      if (s.ok && s.settings) { SETTINGS = s.settings; fillSettings(); renderDashboard(); }
+    }, function(){});
   });
 }
-/* ---------------- VIP dashboard (KPI + graphs + alerts + reminders) ----------------
-   Sirf CLIENTS data use karta hai (adminList se) — koi naya server call nahi. */
 var MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 function dashStats(){
-  var s = { total: CLIENTS.length, active: 0, issued: 0, exp7: 0, exp30: 0, expired: 0, revoked: 0, lifetime: 0, year: 0 };
+  var s = { total: CLIENTS.length, active: 0, issued: 0, exp7: 0, exp30: 0, expired: 0, revoked: 0, lifetime: 0, year: 0, actYear: 0, actLife: 0 };
   CLIENTS.forEach(function(c){
     if (c.type === 'lifetime') s.lifetime++; else s.year++;
     if (c.status === 'active') {
       s.active++;
+      if (c.type === 'lifetime') s.actLife++; else s.actYear++;
       if (c.daysLeft != null) { if (c.daysLeft <= 7) s.exp7++; if (c.daysLeft <= 30) s.exp30++; }
     }
     else if (c.status === 'issued') s.issued++;
@@ -611,8 +747,11 @@ function renderDashboard(){
     kpiCard(s.exp30, '30 din mein expire', 'amber') +
     kpiCard(s.expired, 'Expired', 'red') +
     kpiCard(s.revoked, 'Revoked', 'grey') +
-    kpiCard(s.lifetime, 'Lifetime', 'gold');
-  // Alerts: expired + 7 din ya kam mein expire — sab se pehle sab se urgent
+    kpiCard(s.lifetime, 'Lifetime', 'gold') +
+    kpiCard(revenueText(s), 'Projected Revenue (Active)', 'gold');
+  el('rev-hint').textContent = (SETTINGS.priceYear == null || SETTINGS.priceLifetime == null)
+    ? 'Revenue dekhne ke liye neeche Settings mein 1-Year aur Lifetime price set karein.'
+    : '';
   var alerts = CLIENTS.filter(function(c){
     return c.status === 'expired' || (c.status === 'active' && c.daysLeft != null && c.daysLeft <= 7);
   }).sort(function(a, b){ return (a.daysLeft == null ? 999 : a.daysLeft) - (b.daysLeft == null ? 999 : b.daysLeft); });
@@ -625,17 +764,15 @@ function renderDashboard(){
       var txt = c.status === 'expired' ? 'Expire ho gayi (' + fmtDate(c.expiresAt) + ')' : c.daysLeft + ' din baaki — ' + fmtDate(c.expiresAt);
       ah += '<div class="alert-row' + (urgent ? '' : ' amber') + '"><div><div class="nm">' + esc(c.shopName) + '</div>' +
         '<div class="dt">' + esc(shortKey(c.key)) + ' · ' + txt + '</div></div>' +
-        '<button class="btn btn-green btn-sm" onclick="waReminder(\\'' + c.key + '\\')">WhatsApp Reminder</button></div>';
+        '<button class="btn btn-green btn-sm" data-act="waReminder" data-key="' + c.key + '">WhatsApp Reminder</button></div>';
     });
   }
   el('alerts-list').innerHTML = ah;
-  // Graphs
   el('chart-month').innerHTML = svgBars(monthBuckets());
   el('chart-donut').innerHTML = svgDonut(s.lifetime, s.year);
   el('donut-legend').innerHTML = '<span><span class="dot" style="background:#15803D"></span>1-Year: <b>' + s.year + '</b></span>' +
     '<span><span class="dot" style="background:#D97706"></span>Lifetime: <b>' + s.lifetime + '</b></span>';
   el('chart-status').innerHTML = statusBars(s);
-  // Reminders: 8-30 din mein expire
   var rems = CLIENTS.filter(function(c){
     return c.status === 'active' && c.daysLeft != null && c.daysLeft > 7 && c.daysLeft <= 30;
   }).sort(function(a, b){ return a.daysLeft - b.daysLeft; });
@@ -646,19 +783,143 @@ function renderDashboard(){
     rems.forEach(function(c){
       rh += '<div class="alert-row amber"><div><div class="nm">' + esc(c.shopName) + '</div>' +
         '<div class="dt">' + esc(shortKey(c.key)) + ' · ' + c.daysLeft + ' din baaki — ' + fmtDate(c.expiresAt) + '</div></div>' +
-        '<button class="btn btn-green btn-sm" onclick="waReminder(\\'' + c.key + '\\')">WhatsApp Reminder</button></div>';
+        '<button class="btn btn-green btn-sm" data-act="waReminder" data-key="' + c.key + '">WhatsApp Reminder</button></div>';
     });
   }
   el('remind-list').innerHTML = rh;
 }
-function render(){
+function fmtRs(n){
+  var s = String(Math.round(n));
+  var out = '';
+  var c = 0;
+  for (var i = s.length - 1; i >= 0; i--) { out = s.charAt(i) + out; c++; if (c === 3 && i > 0) { out = ',' + out; c = 0; } }
+  return 'Rs ' + out;
+}
+function revenueText(s){
+  if (SETTINGS.priceYear == null || SETTINGS.priceLifetime == null) return '—';
+  return fmtRs(s.actYear * SETTINGS.priceYear + s.actLife * SETTINGS.priceLifetime);
+}
+function fillSettings(){
+  el('s-year').value = SETTINGS.priceYear == null ? '' : SETTINGS.priceYear;
+  el('s-life').value = SETTINGS.priceLifetime == null ? '' : SETTINGS.priceLifetime;
+}
+function saveSettings(){
+  var y = el('s-year').value.trim();
+  var l = el('s-life').value.trim();
+  var data = { priceYear: y === '' ? null : Number(y), priceLifetime: l === '' ? null : Number(l) };
+  if ((data.priceYear != null && (isNaN(data.priceYear) || data.priceYear < 0)) ||
+      (data.priceLifetime != null && (isNaN(data.priceLifetime) || data.priceLifetime < 0))) {
+    el('settings-msg').textContent = 'Price sahi number mein likhein.';
+    return;
+  }
+  api('saveSettings', { data: data }, function(r){
+    if(!r.ok){ el('settings-msg').textContent = r.error; return; }
+    SETTINGS = data;
+    el('settings-msg').textContent = 'Prices save ho gayi.';
+    renderDashboard();
+  });
+}
+function loadActivity(){
+  api('activity', {}, function(r){
+    if(!r.ok){ el('activity-list').innerHTML = '<p class="small">' + esc(r.error) + '</p>'; return; }
+    ACTIVITY = r.activity || [];
+    renderActivity();
+  }, function(){ el('activity-list').innerHTML = '<p class="small">Activity load nahi hui.</p>'; });
+}
+function actText(a){
+  var verbs = { issued: 'key issued', activated: 'license activate hui', revoked: 'license revoke hui', extended: 'license extend hui', 'pc-reset': 'PC reset hua', deleted: 'client delete hua' };
+  return verbs[a.action] || a.action;
+}
+function fmtDateTime(ms){
+  if(!ms) return '—';
+  var d = new Date(Number(ms));
+  var hh = d.getHours();
+  var mm = d.getMinutes();
+  return d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear() + ' ' + (hh < 10 ? '0' + hh : hh) + ':' + (mm < 10 ? '0' + mm : mm);
+}
+function renderActivity(){
+  var h = '';
+  if (ACTIVITY.length === 0) {
+    h = '<p class="small">Abhi koi activity nahi hai.</p>';
+  } else {
+    ACTIVITY.forEach(function(a){
+      h += '<div class="alert-row" style="background:#F8FAF8;border-color:#E2E8E2"><div><div class="nm">' + esc(a.shopName || '—') + '</div>' +
+        '<div class="dt">' + esc(actText(a)) + (a.detail ? ' — ' + esc(a.detail) : '') + '</div></div>' +
+        '<div class="dt">' + fmtDateTime(a.time) + '</div></div>';
+    });
+  }
+  el('activity-list').innerHTML = h;
+}
+function renderRenewals(){
+  var list = CLIENTS.filter(function(c){
+    return c.status === 'active' && c.type !== 'lifetime' && c.daysLeft != null;
+  }).sort(function(a, b){ return a.daysLeft - b.daysLeft; });
+  var h = '';
+  if (list.length === 0) {
+    h = '<p class="small">Koi renewal baaki nahi.</p>';
+  } else {
+    list.forEach(function(c){
+      var pct = Math.max(0, Math.min(100, Math.round((c.daysLeft / 365) * 100)));
+      var color = c.daysLeft <= 7 ? '#DC2626' : c.daysLeft <= 30 ? '#D97706' : '#15803D';
+      h += '<div class="hbar"><div class="hlabel"><span><b>' + esc(c.shopName) + '</b> — ' + c.daysLeft + ' din baaki · ' + fmtDate(c.expiresAt) + '</span></div>' +
+        '<div class="track"><div class="fill" style="width:' + pct + '%;background:' + color + '"></div></div></div>';
+    });
+  }
+  el('renewals-list').innerHTML = h;
+}
+function csvCell(v){
+  var s = String(v == null ? '' : v);
+  var nl = String.fromCharCode(10);
+  var cr = String.fromCharCode(13);
+  if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf(nl) >= 0 || s.indexOf(cr) >= 0) {
+    return '"' + s.split('"').join('""') + '"';
+  }
+  return s;
+}
+function buildCSV(list){
+  var nl = String.fromCharCode(10);
+  var lines = ['Shop,Owner,Phone,Key,Type,Status,Activated,Expiry,Days Left'];
+  list.forEach(function(c){
+    lines.push([
+      csvCell(c.shopName), csvCell(c.owner), csvCell(c.phone), csvCell(c.key),
+      csvCell(c.type === 'lifetime' ? 'Lifetime' : '1-Year'),
+      csvCell(c.status),
+      csvCell(c.activatedAt ? fmtDate(c.activatedAt) : ''),
+      csvCell(c.expiresAt ? fmtDate(c.expiresAt) : ''),
+      csvCell(c.daysLeft == null ? '' : c.daysLeft)
+    ].join(','));
+  });
+  return lines.join(nl);
+}
+function downloadCSV(){
+  var csv = buildCSV(filteredClients());
+  var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'agri-mall-pos-clients.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
+}
+function filteredClients(){
   var q = (el('search').value || '').toLowerCase();
+  var fs = el('f-status').value;
+  var ft = el('f-type-filter').value;
+  return CLIENTS.filter(function(c){
+    if (fs && c.status !== fs) return false;
+    if (ft && c.type !== ft) return false;
+    if (q) {
+      var hay = ((c.shopName||'') + ' ' + (c.owner||'') + ' ' + (c.key||'') + ' ' + (c.phone||'')).toLowerCase();
+      if (hay.indexOf(q) < 0) return false;
+    }
+    return true;
+  });
+}
+function render(){
+  var list = filteredClients();
   var rows = '';
-  var n = 0;
-  CLIENTS.forEach(function(c){
-    var hay = ((c.shopName||'') + ' ' + (c.owner||'') + ' ' + (c.key||'') + ' ' + (c.phone||'')).toLowerCase();
-    if(q && hay.indexOf(q) < 0) return;
-    n++;
+  list.forEach(function(c){
     var badge = c.status === 'active' ? 'b-active' : c.status === 'issued' ? 'b-issued' : c.status === 'expired' ? 'b-expired' : 'b-revoked';
     var label = c.status === 'active' ? 'Active' : c.status === 'issued' ? 'Issued' : c.status === 'expired' ? 'Expired' : 'Revoked';
     rows += '<tr><td><b>' + esc(c.shopName) + '</b></td><td>' + esc(c.owner) + '<br><span class="small">' + esc(c.phone) + '</span></td>' +
@@ -668,14 +929,14 @@ function render(){
       '<td>' + fmtDate(c.expiresAt) + '</td>' +
       '<td>' + (c.daysLeft == null ? '—' : c.daysLeft) + '</td>' +
       '<td>' + (c.machineBound ? '✓' : '—') + '</td>' +
-      '<td><button class="btn btn-green btn-sm" onclick="waClient(\\'' + c.key + '\\')">WhatsApp</button>' +
-      (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" onclick="extendKey(\\'' + c.key + '\\')">+1 Year</button>' : '') +
-      '<button class="btn btn-blue btn-sm" onclick="resetMachine(\\'' + c.key + '\\')">PC Reset</button>' +
-      '<button class="btn btn-red btn-sm" onclick="revokeKey(\\'' + c.key + '\\')">Revoke</button>' +
-      '<button class="btn btn-ghost btn-sm" onclick="deleteKey(\\'' + c.key + '\\')">Delete</button></td></tr>';
+      '<td><button class="btn btn-green btn-sm" data-act="waClient" data-key="' + c.key + '">WhatsApp</button>' +
+      (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" data-act="extendKey" data-key="' + c.key + '">+1 Year</button>' : '') +
+      '<button class="btn btn-blue btn-sm" data-act="resetMachine" data-key="' + c.key + '">PC Reset</button>' +
+      '<button class="btn btn-red btn-sm" data-act="revokeKey" data-key="' + c.key + '">Revoke</button>' +
+      '<button class="btn btn-ghost btn-sm" data-act="deleteKey" data-key="' + c.key + '">Delete</button></td></tr>';
   });
   el('rows').innerHTML = rows || '<tr><td colspan="9" class="small">Koi client nahi hai.</td></tr>';
-  el('ccount').textContent = n;
+  el('ccount').textContent = list.length;
 }
 function issueKey(){
   var shop = el('f-shop').value.trim();
@@ -696,7 +957,8 @@ function copyKey(){
   else { prompt('Key copy karein:', t); }
 }
 function waNum(phone){
-  var d = String(phone || '').replace(/\\D/g, '');
+  var s = String(phone || ''), d = '';
+  for (var i = 0; i < s.length; i++){ var ch = s.charAt(i); if (ch >= '0' && ch <= '9') d += ch; }
   if(d.indexOf('92') === 0) return d;
   if(d.charAt(0) === '0') return '92' + d.slice(1);
   if(d.length === 10 && d.charAt(0) === '3') return '92' + d;
@@ -745,6 +1007,20 @@ function changePass(){
     alert('Passcode badal gaya.');
   });
 }
+function onPanelClick(ev){
+  var t = ev.target;
+  var b = t && t.closest ? t.closest('[data-act]') : null;
+  if(!b) return;
+  var act = b.getAttribute('data-act');
+  var key = b.getAttribute('data-key');
+  if(act === 'waReminder') waReminder(key);
+  else if(act === 'waClient') waClient(key);
+  else if(act === 'extendKey') extendKey(key);
+  else if(act === 'resetMachine') resetMachine(key);
+  else if(act === 'revokeKey') revokeKey(key);
+  else if(act === 'deleteKey') deleteKey(key);
+}
+document.addEventListener('click', onPanelClick);
 init();
 </script>
 </body></html>`;

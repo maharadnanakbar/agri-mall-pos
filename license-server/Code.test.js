@@ -1,4 +1,4 @@
-// Functional tests for Code.gs (license server + admin panel v2).
+// Functional tests for Code.gs (license server + admin panel v3).
 // Run: node Code.test.js
 // Stubs the Apps Script globals (SpreadsheetApp, DriveApp,
 // PropertiesService, ContentService, HtmlService) in memory.
@@ -17,18 +17,31 @@ const props = {};
 const rows = []; // sheet rows; rows[0] = headers
 const HEADERS = ['key', 'type', 'status', 'shopName', 'owner', 'phone', 'machineId', 'activatedAt', 'expiresAt', 'lastCheck', 'notes'];
 rows.push(HEADERS.slice());
-const fakeSheet = {
-  getDataRange() { return { getValues() { return rows.map(r => r.slice()); } }; },
-  appendRow(r) { rows.push(r.slice()); },
-  getRange(rowNum, col) {
-    return { setValue(v) { rows[rowNum - 1][col - 1] = v; } };
-  },
-  deleteRow(rowNum) { rows.splice(rowNum - 1, 1); },
-  setFrozenRows() {},
-};
+function makeSheet(store) {
+  return {
+    getDataRange() { return { getValues() { return store.map(r => r.slice()); } }; },
+    appendRow(r) { store.push(r.slice()); },
+    getRange(rowNum, col) {
+      return { setValue(v) { store[rowNum - 1][col - 1] = v; } };
+    },
+    deleteRow(rowNum) { store.splice(rowNum - 1, 1); },
+    setFrozenRows() {},
+  };
+}
+const fakeSheet = makeSheet(rows);
+const actRows = []; // Activity tab rows; actRows[0] = headers (once created)
+let actCreated = false;
+const fakeActSheet = makeSheet(actRows);
 const fakeSS = {
-  getSheetByName() { return fakeSheet; },
-  insertSheet() { return fakeSheet; },
+  getSheetByName(name) {
+    if (name === 'Licenses') return fakeSheet;
+    if (name === 'Activity') return actCreated ? fakeActSheet : null;
+    return null;
+  },
+  insertSheet(name) {
+    if (name === 'Activity') { actCreated = true; return fakeActSheet; }
+    return fakeSheet;
+  },
 };
 const sandbox = {
   console,
@@ -114,6 +127,36 @@ check('login with old pass rejected', post({ action: 'admin', op: 'login', passc
 const ping = get({ action: 'ping' });
 check('ping ok', ping && ping.ok === true && ping.service === 'agri-mall-pos-license', ping);
 
+// ---------- v3: settings (revenue prices) ----------
+const set0 = post({ action: 'admin', op: 'getSettings', passcode: 'newpass99' });
+check('getSettings default nulls', set0.ok === true && set0.settings.priceYear === null && set0.settings.priceLifetime === null, set0);
+check('getSettings wrong pass rejected', post({ action: 'admin', op: 'getSettings', passcode: 'nope' }).ok === false);
+check('saveSettings wrong pass rejected', post({ action: 'admin', op: 'saveSettings', passcode: 'nope', data: { priceYear: 1 } }).ok === false);
+check('saveSettings negative rejected', post({ action: 'admin', op: 'saveSettings', passcode: 'newpass99', data: { priceYear: -5 } }).ok === false);
+check('saveSettings bad string rejected', post({ action: 'admin', op: 'saveSettings', passcode: 'newpass99', data: { priceYear: 'abc' } }).ok === false);
+const set1 = post({ action: 'admin', op: 'saveSettings', passcode: 'newpass99', data: { priceYear: 25000, priceLifetime: '50000' } });
+check('saveSettings ok, string coerced', set1.ok === true && set1.settings.priceYear === 25000 && set1.settings.priceLifetime === 50000, set1);
+const set2 = post({ action: 'admin', op: 'getSettings', passcode: 'newpass99' });
+check('getSettings round-trip', set2.ok === true && set2.settings.priceYear === 25000 && set2.settings.priceLifetime === 50000, set2);
+const set3 = post({ action: 'admin', op: 'saveSettings', passcode: 'newpass99', data: { priceYear: '', priceLifetime: null } });
+check('saveSettings clears to null', set3.ok === true && set3.settings.priceYear === null && set3.settings.priceLifetime === null, set3);
+
+// ---------- v3: activity feed ----------
+// Earlier flow logged 7 events: issue x2, activate, extend, pc-reset, revoke, delete.
+const act0 = post({ action: 'admin', op: 'activity', passcode: 'newpass99' });
+check('activity wrong pass rejected', post({ action: 'admin', op: 'activity', passcode: 'nope' }).ok === false);
+check('activity has 7 rows from earlier ops', act0.ok === true && act0.activity.length === 7, act0);
+check('activity newest first', act0.activity[0].action === 'deleted' && act0.activity[act0.activity.length - 1].action === 'issued', act0);
+check('activity tab auto-created with headers', actCreated === true && actRows[0].join(',') === 'time,action,shopName,key,detail', actRows[0]);
+const k3 = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Activity Shop', type: 'year' } });
+check('issue for activity ok', k3.ok === true, k3);
+const act1 = post({ action: 'admin', op: 'activity', passcode: 'newpass99' });
+check('activity logs issue newest', act1.activity[0].action === 'issued' && act1.activity[0].shopName === 'Activity Shop' && act1.activity[0].key === k3.key, act1);
+const act3 = post({ action: 'activate', key: k3.key, machineId: 'PC-9' });
+check('activate for activity ok', act3.ok === true, act3);
+const act2 = post({ action: 'admin', op: 'activity', passcode: 'newpass99' });
+check('activity logs activation newest first', act2.activity[0].action === 'activated' && act2.activity[1].action === 'issued', act2);
+
 // ---------- panel HTML / client script ----------
 const html = sandbox.PANEL_HTML;
 check('panel has loading div', html.includes('id="login-loading"'));
@@ -136,5 +179,99 @@ const end = codegs.indexOf('`;', start);
 const rawTpl = codegs.slice(start, end);
 check('template literal has no backtick/${', !rawTpl.includes('`') && !rawTpl.includes('${'));
 
-console.log(passed + '/' + (passed + failed) + ' tests pass');
-if (failed) process.exit(1);
+// ---------- v2.1 paste-proof regression tests ----------
+// 20 Nov 2026: Apps Script editor paste strips backslashes from the code,
+// which broke the panel script (loading stuck forever) and blanks comment
+// lines. The panel must survive that: no backslashes anywhere in the file.
+check('panel HTML has no backslash', !html.includes('\\'));
+check('whole Code.gs has no backslash', !codegs.includes('\\'));
+check('panel uses data-act delegation', html.includes('data-act="waReminder"') && html.includes('data-act="deleteKey"') && html.includes("addEventListener('click', onPanelClick)"));
+check('panel has no escaped-quote onclick', !html.includes("\\'"));
+check('waNum uses digit-filter loop, no regex', sm[1].includes("if (ch >= '0' && ch <= '9')"));
+
+// ---------- v3 panel additions ----------
+check('panel has settings card', html.includes('id="s-year"') && html.includes('id="s-life"') && html.includes('onclick="saveSettings()"'));
+check('panel has activity card', html.includes('id="activity-list"'));
+check('panel has renewals timeline card', html.includes('id="renewals-list"'));
+check('panel has client filters', html.includes('id="f-status"') && html.includes('id="f-type-filter"'));
+check('panel has CSV download button', html.includes('onclick="downloadCSV()"'));
+check('panel has revenue KPI', sm[1].includes('Projected Revenue (Active)'));
+check('panel has no hardcoded price', !/25000|30000|50000/.test(html));
+check('panel script has v3 functions', ['buildCSV', 'csvCell', 'renderRenewals', 'renderActivity', 'saveSettings', 'fmtRs', 'downloadCSV', 'filteredClients'].every(f => sm[1].includes('function ' + f)));
+check('panel script has no backslash (v3 code included)', !sm[1].includes('\\'));
+
+// ---------- panel init() DOM smoke test ----------
+// Fake DOM + fetch stub: init() must show the passcode-setup form when
+// the server says no passcode is set yet.
+(async function panelInitTest(){
+  function fakeEl(){
+    const cls = new Set(['hidden']);
+    return {
+      classList: { add(c){ cls.add(c); }, remove(c){ cls.delete(c); }, contains(c){ return cls.has(c); } },
+      _cls: cls, textContent: '', innerHTML: '', value: '',
+      focus(){}, getAttribute(){ return null; },
+    };
+  }
+  const els = {};
+  ['login-first','login-normal','login-error','login-loading','login-msg','login-error-text','pass','np1','np2'].forEach(id => { els[id] = fakeEl(); });
+  els['login-loading']._cls.delete('hidden'); // loading starts visible, as in the HTML
+  const listeners = {};
+  const domSandbox = {
+    console, JSON, Math, Date, String, Number, Array, Object, Error, RegExp,
+    setTimeout, clearTimeout,
+    document: {
+      getElementById(id){ if (!els[id]) els[id] = fakeEl(); return els[id]; },
+      addEventListener(type, fn){ listeners[type] = fn; },
+    },
+    navigator: {},
+    alert(){}, confirm(){ return false; }, prompt(){ return null; },
+    fetch(){ return Promise.resolve({ json(){ return Promise.resolve({ passcodeSet: false }); } }); },
+  };
+  domSandbox.window = domSandbox;
+  vm.createContext(domSandbox);
+  try {
+    vm.runInContext(sm[1], domSandbox);
+  } catch (e) {
+    check('panel init runs without throwing', false, e.message);
+    finish(); return;
+  }
+  check('panel init runs without throwing', true);
+  check('panel registers click delegation', typeof listeners.click === 'function');
+  await new Promise(r => setTimeout(r, 50));
+  check('init shows passcode-setup form (passcodeSet=false)', !els['login-first']._cls.has('hidden'));
+  check('init hides loading after state', els['login-loading']._cls.has('hidden'));
+  check('init keeps login form hidden (passcodeSet=false)', els['login-normal']._cls.has('hidden'));
+  // v3: CSV builder + revenue + filters (run inside the panel vm context)
+  const csv = domSandbox.buildCSV([
+    { shopName: 'Ahmed, Agro', owner: 'Ali "Boss" Khan', phone: '03001234567', key: 'ASPOS-AAAA-BBBB-CCCC-DDDD', type: 'year', status: 'active', activatedAt: Date.UTC(2026, 0, 15), expiresAt: Date.UTC(2027, 0, 15), daysLeft: 365 },
+    { shopName: 'Simple Shop', owner: '', phone: '', key: 'ASPOS-EEEE-FFFF-GGGG-HHHH', type: 'lifetime', status: 'issued', activatedAt: null, expiresAt: null, daysLeft: null },
+  ]);
+  const csvLines = csv.split('\n');
+  check('CSV header correct', csvLines[0] === 'Shop,Owner,Phone,Key,Type,Status,Activated,Expiry,Days Left', csvLines[0]);
+  check('CSV quotes field with comma', csv.includes('"Ahmed, Agro"'), csv);
+  check('CSV doubles inner quotes', csv.includes('"Ali ""Boss"" Khan"'), csv);
+  check('CSV has header + 2 rows', csvLines.length === 3, csvLines.length);
+  check('CSV active row has type/status', csvLines[1].indexOf(',1-Year,active,') >= 0, csvLines[1]);
+  check('CSV lifetime row has empty dates', csvLines[2].indexOf('Lifetime,issued,,,') >= 0, csvLines[2]);
+  check('fmtRs formats thousands', domSandbox.fmtRs(1234567) === 'Rs 1,234,567', domSandbox.fmtRs(1234567));
+  domSandbox.SETTINGS = { priceYear: 1000, priceLifetime: 2000 };
+  check('revenueText sums active prices', domSandbox.revenueText({ actYear: 2, actLife: 1 }) === 'Rs 4,000');
+  domSandbox.SETTINGS = { priceYear: null, priceLifetime: null };
+  check('revenueText unset shows dash', domSandbox.revenueText({ actYear: 2, actLife: 1 }) === '—');
+  domSandbox.CLIENTS = [
+    { shopName: 'Shop A', owner: '', phone: '', key: 'K1', type: 'year', status: 'active' },
+    { shopName: 'Shop B', owner: '', phone: '', key: 'K2', type: 'lifetime', status: 'issued' },
+  ];
+  check('filteredClients no filter returns all', domSandbox.filteredClients().length === 2);
+  els['f-status'].value = 'active';
+  check('filteredClients status filter', domSandbox.filteredClients().length === 1 && domSandbox.filteredClients()[0].key === 'K1');
+  els['f-status'].value = '';
+  els['f-type-filter'].value = 'lifetime';
+  check('filteredClients type filter', domSandbox.filteredClients().length === 1 && domSandbox.filteredClients()[0].key === 'K2');
+  finish();
+})();
+
+function finish(){
+  console.log(passed + '/' + (passed + failed) + ' tests pass');
+  if (failed) process.exit(1);
+}
