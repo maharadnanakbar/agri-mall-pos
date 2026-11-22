@@ -155,6 +155,10 @@ function usr_updateUser(id, patch, sys){
       return {ok: false, reason: "Aakhri Admin ko Staff nahi banaya ja sakta."};
     u.role = (patch.role === "admin") ? "admin" : "staff";
     if(u.role === "admin") u.permissions = usr_allPerms();
+    /* Demotion: admin ki sab permissions khatam — staff ko koi permission nahi
+       milti jab tak Admin dobara khud na de (fail-closed; warna demoted user
+       ke paas sab permissions reh jati thin). */
+    else u.permissions = {};
   }
   if(patch.permissions !== undefined && u.role !== "admin") u.permissions = usr_normPerms(patch.permissions);
   if(patch.active !== undefined && patch.active !== u.active){
@@ -497,6 +501,9 @@ function usr_roleChanged(){
   var box = document.getElementById("usr-f-perms");
   if(box) box.style.opacity = role === "admin" ? "0.45" : "1";
   if(box) box.querySelectorAll("input").forEach(function(c){ c.disabled = (role === "admin"); if(role === "admin") c.checked = true; });
+  /* Admin se Staff par wapas aao to sab boxes untick — warna admin ke
+     force-checked boxes staff ke liye bhi save ho jate (M7). */
+  if(role !== "admin" && box) box.querySelectorAll("input").forEach(function(c){ c.checked = false; });
 }
 function usr_userForm(id){
   var u = id ? usr_findUser(id) : null;

@@ -650,11 +650,16 @@ function ctr_bulkToggle(id, el){
   render();
 }
 function ctr_bulkToggleAll(el){
-  const list = DB.customers.filter(c => !accQ || (c.name + " " + (c.phone || "") + " " + (c.village || "")).toLowerCase().includes((accQ || "").toLowerCase()));
+  const q = (accQ || "").toLowerCase();
+  const searched = DB.customers.filter(c => !q || (c.name + " " + (c.phone || "") + " " + (c.village || "")).toLowerCase().includes(q));
+  /* Jo list screen par nazar aa rahi hai wohi select/untick ho (Area/Type/Ledger filters bhi lagoo) —
+     pehle sirf search lagta tha, filter se chhupa hua account bhi select ho jata tha. */
+  const list = (typeof ux_accFiltered === "function") ? ux_accFiltered(searched) : searched;
   if(el && el.checked) list.forEach(c => { ctr_bulkSel[c.id] = true; });
   else list.forEach(c => { delete ctr_bulkSel[c.id]; });
   render();
 }
+function ctr_bulkClear(){ ctr_bulkSel = {}; render(); }
 function ctr_bulkEditModal(){
   const n = ctr_bulkCount();
   if(!n){ toast("Pehle accounts select karein (checkbox se).", "err"); return; }
@@ -673,6 +678,7 @@ function ctr_bulkEditModal(){
     '<button class="btn btn-green" onclick="ctr_bulkSave()">Save — ' + n + ' accounts update karein</button>');
 }
 function ctr_bulkSave(){
+  if(!usr_require("books")) return;
   const ids = Object.keys(ctr_bulkSel).filter(k => ctr_bulkSel[k]);
   if(!ids.length){ closeModal(); return; }
   const want = k => { const el = document.getElementById("ctr-bulk-chk-" + k); return !!(el && el.checked); };
@@ -686,6 +692,7 @@ function ctr_bulkSave(){
   let done = 0;
   ids.forEach(id => {
     const c = custById(id); if(!c) return;
+    if(typeof usr_lockCheck === "function" && !usr_lockCheck(c, "account")) return; // locked account bulk me bhi skip
     Object.assign(c, changes); ctr_touch(c); done++;
   });
   log("Bulk account edit", done + " accounts — " + Object.keys(changes).join(", "));
@@ -736,6 +743,7 @@ function ctr_printSaleUrdu(id){
   const s = DB.sales.find(x => x.id === id); if(!s) return;
   doPrint("Bill " + s.no, ctr_billHtmlUrdu(s));
   log("Bill printed (Urdu)", s.no);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* ---------------- module init ---------------- */

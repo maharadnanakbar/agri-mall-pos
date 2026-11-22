@@ -39,8 +39,22 @@ fn save_backup(app: AppHandle, filename: String, content: String) -> Result<Stri
     Ok(path.to_string_lossy().to_string())
 }
 
+/// True only for backup files this app writes:
+/// `AgriMallPOS-backup-YYYYMMDD-HHMM.json` (backupNow) and
+/// `AgriMallPOS-drive-backup-YYYYMMDD-HHMM.json` (Drive copy).
+/// Rotation must only ever delete these — never the user's unrelated
+/// JSON files in a shared folder (e.g. their Google Drive folder).
+fn is_backup_file(p: &PathBuf) -> bool {
+    let name = match p.file_name().and_then(|n| n.to_str()) {
+        Some(n) => n,
+        None => return false,
+    };
+    name.starts_with("AgriMallPOS-") && name.contains("-backup-") && name.ends_with(".json")
+}
+
 /// Write a backup JSON into an arbitrary directory (e.g. the shop's Google
-/// Drive for Desktop folder), keeping only the newest 30 .json files there.
+/// Drive for Desktop folder), keeping only the newest 30 AgriMallPOS backup
+/// files there. Other files in the folder are never touched.
 /// Returns the full path.
 #[tauri::command]
 fn save_backup_to_dir(app: AppHandle, dir: String, filename: String, content: String) -> Result<String, String> {
@@ -48,11 +62,13 @@ fn save_backup_to_dir(app: AppHandle, dir: String, filename: String, content: St
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(safe_name(&filename));
     fs::write(&path, content).map_err(|e| e.to_string())?;
+    // rotation: keep newest 30 backup files (backup-pattern names only —
+    // the folder may hold the user's unrelated files)
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "json").unwrap_or(false))
+        .filter(|p| is_backup_file(p))
         .collect();
     files.sort();
     while files.len() > 30 {

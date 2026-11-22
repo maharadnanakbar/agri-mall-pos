@@ -76,6 +76,11 @@ const TODAY = dstr(0), YEST = dstr(-1), PLUS3 = dstr(3), PLUS10 = dstr(10);
     }
     ok('admin session active', window.eval('session && session.role') === 'admin');
 
+    // Phase 4 license: the suite tests a LICENSED shop — seed an active lifetime
+    // licence, otherwise saveSale/savePurchase gates reject every call
+    // ("License activate nahi hai") and the credit-limit flow never runs.
+    window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()}; saveDB();`);
+
     // ---- fake fixtures (obviously fake names) ----
     window.eval(`
       DB.settings.billLang = 'en';
@@ -259,6 +264,38 @@ const TODAY = dstr(0), YEST = dstr(-1), PLUS3 = dstr(3), PLUS10 = dstr(10);
     ok('bulk edit leaves unselected untouched', DBget().customers.find(c => c.id === 'cus-demo-a').village === 'Demo Chak');
     ok('bulk edit leaves unchecked fields untouched', cC.accType === 'regular');
     ok('bulk selection cleared after save', window.ctr_bulkCount() === 0);
+
+    // ---- 8b. bulk select-all / clear (v1.3.0: header checkbox pehle kabhi checked
+    // nahi dikhta tha, is liye us se sirf select hota tha, untick kabhi nahi hota tha) ----
+    window.eval("accQ=''; ux_accArea='all'; ux_accType='all'; ux_accLedger='all';");
+    window.ctr_bulkToggleAll({checked:true});
+    ok('bulk toggle-all selects every customer', window.ctr_bulkCount() === DBget().customers.length, window.ctr_bulkCount());
+    window.ctr_bulkToggleAll({checked:false});
+    ok('bulk toggle-all unticks every customer', window.ctr_bulkCount() === 0);
+    window.eval(`ctr_bulkSel = {'cus-demo-a':true, 'cus-demo-b':true};`);
+    window.ctr_bulkClear();
+    ok('bulk clear unticks every customer', window.ctr_bulkCount() === 0);
+
+    // ---- 8c. AUDIT M6: bulk edit gated to books permission + skips locked accounts ----
+    window.eval(`session = {userId:'staff-test', username:'staffx', name:'Staff X', role:'staff', permissions:{sell:true,pay:true,books:false,reports:false,settings:false}, at:Date.now()};`);
+    window.eval(`ctr_bulkSel = {'cus-demo-c':true};`);
+    const villageBeforeM6 = DBget().customers.find(c => c.id === 'cus-demo-c').village;
+    window.ctr_bulkSave();
+    await wait(100);
+    ok('AUDIT M6 staff without books cannot bulk save', DBget().customers.find(c => c.id === 'cus-demo-c').village === villageBeforeM6);
+    ok('AUDIT M6 refused bulk save keeps selection', window.ctr_bulkCount() === 1);
+    // restore admin session; lock one account, bulk-edit both
+    window.eval(`session = {name:"Demo Tester", role:"admin"};`);
+    window.eval(`DB.customers.find(c=>c.id==='cus-demo-c').locked = true; DB.customers.find(c=>c.id==='cus-demo-c').lockReason = 'Audit ke liye'; ctr_bulkSel = {'cus-demo-c':true, 'cus-demo-d':true};`);
+    window.ctr_bulkEditModal();
+    await wait(100);
+    doc.getElementById('ctr-bulk-chk-village').checked = true;
+    doc.getElementById('ctr-bulk-village').value = 'Lock Test Chak';
+    window.ctr_bulkSave();
+    await wait(200);
+    ok('AUDIT M6 bulk save skips locked accounts', DBget().customers.find(c => c.id === 'cus-demo-c').village !== 'Lock Test Chak');
+    ok('AUDIT M6 bulk save still updates unlocked accounts', DBget().customers.find(c => c.id === 'cus-demo-d').village === 'Lock Test Chak');
+    window.eval(`DB.customers.find(c=>c.id==='cus-demo-c').locked = false; DB.customers.find(c=>c.id==='cus-demo-c').lockReason = ''; DB.customers.find(c=>c.id==='cus-demo-d').village = 'Demo Chak';`);
 
     // ---- 9. Urdu bill ----
     ok('billLang defaults to en', DBget().settings.billLang === 'en' || window.ctr_isUrduBill() === false);

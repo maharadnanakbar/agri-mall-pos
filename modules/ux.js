@@ -22,7 +22,7 @@
 let ux_guideQ = "", ux_guideSel = "";
 let ux_regSel = "", ux_regFrom = todayStr().slice(0, 8) + "01", ux_regTo = todayStr();
 let ux_accArea = "all", ux_accType = "all", ux_accLedger = "all";
-let ux_supArea = "all", ux_supBal = "all";
+let ux_supArea = "all", ux_supBal = "all", ux_supQ = "";
 
 /* ================= 1. USER GUIDE + PER-VIEW HELP ================= */
 /* Articles in simple Roman Urdu + English — har article: title, keywords
@@ -30,12 +30,12 @@ let ux_supArea = "all", ux_supBal = "all";
 const UX_ARTICLES = [
   {id:"start", title:"Shuruaat — pehli dafa app kaise set karein (Getting started)",
    keywords:"setup shuruaat start pehli dafa shop name pin licence",
-   steps:["Pehli dafa app kholein to Setup screen aayegi — Shop Name, Phones, Address, Dealer Licence Number aur Admin PIN likhein, phir Save dabayein.",
+   steps:["Pehli dafa app kholein to Welcome screen aayegi — license key likh kar Activate dabayein, phir Setup screen aayegi: Shop Name, Phones, Address aur Dealer Licence Number likhein, phir apna Admin username + password banayein aur Save dabayein.",
     "Settings me ja kar Opening Cash likhein (dukaan me maujood naqd raqam).",
     "Inventory me ja kar apni products add karein (naam, category, unit, cost, price, stock).",
     "Accounts me apne khata customers add karein — jinko udhaar dena hai.",
     "Ab New Sale se pehla bill banayein. Har screen ke upar ? button se us screen ki madad mil jayegi."],
-   tip:"Admin PIN yaad rakhein — yehi app ka lock hai. Staff ka alag PIN Settings me banayein."},
+   tip:"Admin username + password yaad rakhein — yehi app ka lock hai. Staff ka alag username + password Users view se banayein (Admin only)."},
   {id:"account", title:"Account (Khata) kaise banayein — Add a customer account",
    keywords:"account khata customer add naya udhaar credit limit village",
    steps:["Sidebar se Accounts kholein, phir + Add Account dabayein.",
@@ -64,7 +64,7 @@ const UX_ARTICLES = [
    keywords:"profit loss munafa nuqsan report hisab",
    steps:["Sidebar se Reports kholein.",
     "Period chunein (aaj, is hafta, is mahina, ya apni dates).",
-    "Total Sales, Total Profit aur har product ki sale dekhein — profit = sale rate minus asal cost (FIFO).",
+    "Total Sales, Total Profit aur har product ki sale dekhein — profit = sale rate minus asal cost (FEFO — jo batch pehle expire hogi, wo pehle bikegi).",
     "Dashboard par bhi aaj ka profit, udhaar aur Cash in Hand nazar aata hai."],
    tip:"Profit tabhi sahi hoga jab purchase cost sahi likhi ho — cost ghalat ho to profit bhi ghalat niklega."},
   {id:"backup", title:"Backup kaise lein — Take a backup",
@@ -76,13 +76,22 @@ const UX_ARTICLES = [
     "Restore ke liye Settings > Backup & Restore me backup file chunein (sirf Admin). Pehle maujooda data ka safety backup khud ban jata hai."],
    tip:"Backup file ke baghair laptop kharab ya chori hone par data wapas NAHI mil sakta — roz backup lein."},
   {id:"sync", title:"Phone aur PC sync kaise karein — Sync phone & PC",
-   keywords:"sync sheet google phone mobile laptop sync",
-   steps:["Settings > Google Sheet Sync me apni Sheet Web App URL likhein aur Auto-sync ON karein, phir Save Settings dabayein.",
-    "Test Connection se check karein ke sheet se rabta ho raha hai.",
-    "Abhi Sync Karein dabayein — pehle sheet se naya data aayega, phir aapka data sheet par jayega.",
-    "Phone par bhi wahi Sheet URL lagayein — sale phone par karein, PC par khud aa jayegi (aur ulta bhi).",
+   keywords:"sync sheet google phone mobile laptop sync central",
+   steps:["Settings > Sync me Central Sync chuna hua hai to kuch nahi karna — license active hai to sync khud on hai. Apni Google Sheet use karni ho to 'Apni Google Sheet (advanced)' chunein, Web App URL likhein aur Auto-sync ON karein, phir Save Settings dabayein.",
+    "Abhi Sync Karein dabayein — pehle server/sheet se naya data aayega, phir aapka data upar jayega.",
+    "Phone par bhi wahi license key se activate karein — sale phone par karein, PC par khud aa jayegi (aur ulta bhi). Ek key se 2 devices (PC + phone) chalte hain.",
+    "Apni Sheet mode me Test Connection se check karein ke sheet se rabta ho raha hai.",
     "Net na ho to koi baat nahi — data device me mehfooz rehta hai, net aate hi sync ho jata hai."],
-   tip:"Sheet sync 100% free hai — Google is ka koi charge nahi karta, koi Client ID nahi chahiye."},
+   tip:"Central Sync free hai — koi setup, koi Client ID nahi chahiye."},
+  {id:"license", title:"License aur Offline — net band ho to kya hoga (License & offline)",
+   keywords:"license key offline net internet grace billing lock activate",
+   steps:["Pehli dafa app kholein to Welcome screen par license key likh kar Activate dabayein — is ke liye ek dafa internet chahiye.",
+    "Activate hone ke baad key aap ke device par save ho jati hai — har dafa internet ki zaroorat nahi.",
+    "Net band ho to app 7 din tak poori chalti hai (billing, sale, stock — sab). Data device par mehfooz rehta hai.",
+    "7 din se zyada net na ho to billing band ho jayegi (lock) — purana data phir bhi dekh sakte hain. Net aate hi license khud check ho kar billing khul jayegi.",
+    "Sync bhi aisa hi hai — net na ho to data device me rehta hai, net aate hi phone aur PC khud sync ho jate hain.",
+    "License dobara check karni ho to Settings > License me 'License dobara check karein' dabayein."],
+   tip:"Roz ka backup phir bhi lein — backup aap ke data ki hifazat hai, license ka us se koi lena dena nahi."},
   {id:"payments", title:"Payment In / Out aur kharcha — Payments & expenses",
    keywords:"payment in out kharcha expense paisa wasool dena",
    steps:["Payment In: customer se udhaar wasool ho to Payment In dabayein, account chunein, raqam aur method likhein.",
@@ -159,7 +168,12 @@ const UX_THEMES = {
   "default": {label:"Default Green", green:"#0e5c3f", dark:"#0a4630", light:"#e7f2ec", xl:"#f2f8f5", amber:"#a86a12", amberL:"#fdf3e3"},
   "deep":    {label:"Deep Green",    green:"#14532d", dark:"#052e16", light:"#dcfce7", xl:"#f0fdf4", amber:"#b45309", amberL:"#fef3c7"},
   "blue":    {label:"Blue",          green:"#1e40af", dark:"#1e3a8a", light:"#dbeafe", xl:"#eff6ff", amber:"#b45309", amberL:"#fef3c7"},
-  "maroon":  {label:"Maroon",        green:"#7f1d1d", dark:"#450a0a", light:"#fee2e2", xl:"#fef2f2", amber:"#92400e", amberL:"#fef3c7"}
+  "maroon":  {label:"Maroon",        green:"#7f1d1d", dark:"#450a0a", light:"#fee2e2", xl:"#fef2f2", amber:"#92400e", amberL:"#fef3c7"},
+  "teal":    {label:"Teal",          green:"#0f766e", dark:"#134e4a", light:"#ccfbf1", xl:"#f0fdfa", amber:"#b45309", amberL:"#fef3c7"},
+  "navy":    {label:"Navy",          green:"#1f3a5f", dark:"#111f30", light:"#d9e4f0", xl:"#f2f6fa", amber:"#b45309", amberL:"#fef3c7"},
+  "slate":   {label:"Slate",         green:"#334155", dark:"#0f172a", light:"#e2e8f0", xl:"#f8fafc", amber:"#a86a12", amberL:"#fdf3e3"},
+  "olive":   {label:"Olive",         green:"#4d7c0f", dark:"#365314", light:"#ecfccb", xl:"#f7fee7", amber:"#92400e", amberL:"#fef3c7"},
+  "coffee":  {label:"Coffee",        green:"#6f4e37", dark:"#3e2a1e", light:"#ede0d4", xl:"#f7f1ea", amber:"#a86a12", amberL:"#fdf3e3"}
 };
 function ux_hexMix(h1, h2, r){
   const p = h => { h = String(h || "").replace("#", ""); if(h.length === 3) h = h.split("").map(c => c + c).join(""); const n = parseInt(h, 16); return isNaN(n) ? [0, 0, 0] : [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
@@ -248,7 +262,7 @@ function ux_driveBackup(auto){
   const fname = ux_driveFileName();
   const content = JSON.stringify(backupPayload());
   const done = function(where){
-    DB.settings.lastDriveAt = Date.now(); saveDB(); log("Drive backup taken", where);
+    DB.settings.lastDriveAt = Date.now(); log("Drive backup taken", where); saveDB();
     if(!auto) toast("Drive backup save ho gaya: " + where, "ok");
     try{ if(typeof updateStatusBar === "function") updateStatusBar(); }catch(e){}
     try{ render(); }catch(e){}
@@ -265,7 +279,7 @@ function ux_driveBackup(auto){
   }
   /* Web / mobile: file download — user use apne Drive folder me save kare */
   if(!download(fname, content, "application/json")) return Promise.resolve(false);
-  DB.settings.lastDriveAt = Date.now(); saveDB(); log("Drive backup downloaded", fname);
+  DB.settings.lastDriveAt = Date.now(); log("Drive backup downloaded", fname); saveDB();
   if(!auto) toast("Backup download ho gaya — is file ko apne Google Drive folder me save karein.", "ok");
   try{ render(); }catch(e){}
   return Promise.resolve(true);
@@ -295,8 +309,8 @@ function ux_driveSettingsHtml(){
    Data maujooda products/sales/purchases se banta hai (category filter).
    Koi naya collection nahi; koi data tabdeel nahi hota (read-only). */
 const UX_REGISTERS = [
-  {id:"pest-stock", cat:"Pesticide", kind:"stock", title:"Pesticide Stock Register", desc:"Maujooda pesticide stock — batch, MFG, expiry ke saath."},
-  {id:"pest-sale",  cat:"Pesticide", kind:"sale",  title:"Pesticide Sale Register",  desc:"Pesticide ki sales — period ke hisab se."},
+  {id:"pest-stock", cat:"Pesticide", kind:"stock", title:"Pesticide Stock Register", desc:"Maujooda pesticide + weedicide stock — batch, MFG, expiry ke saath."},
+  {id:"pest-sale",  cat:"Pesticide", kind:"sale",  title:"Pesticide Sale Register",  desc:"Pesticide + weedicide ki sales — period ke hisab se."},
   {id:"seed-stock", cat:"Seed", kind:"stock", title:"Seed Stock Register", desc:"Maujooda seed stock — batch, MFG, expiry ke saath."},
   {id:"seed-sale",  cat:"Seed", kind:"sale",  title:"Seed Sale Register",  desc:"Seed ki sales — period ke hisab se."},
   {id:"fert-stock", cat:"Fertilizer", kind:"stock", title:"Fertilizer Stock Register", desc:"Maujooda fertilizer stock — batch wise."},
@@ -313,9 +327,16 @@ function ux_regCatOfItem(it){
   }
   return p ? (p.category || "") : "";
 }
+/* Register mein category match — Pesticide register mein Weedicide bhi shaamil hai:
+   record/inspection ke liye weedicide bhi pesticide (plant protection) hi hai,
+   dukaan ki category alag honay se register se bahar nahi hona chahiye. */
+function ux_regCatMatch(pcat, cat){
+  if(pcat === cat) return true;
+  return cat === "Pesticide" && pcat === "Weedicide";
+}
 function ux_regStockRows(cat){
   const rows = []; let totQty = 0, totVal = 0, i = 0;
-  (DB.products || []).filter(p => (p.category || "") === cat).forEach(p => {
+  (DB.products || []).filter(p => ux_regCatMatch(p.category || "", cat)).forEach(p => {
     const batches = (p.batches || []).filter(b => (Number(b.qty) || 0) > 0);
     if(batches.length){
       batches.forEach(b => {
@@ -337,7 +358,7 @@ function ux_regSaleRows(cat, from, to){
     .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.ts || 0) - (b.ts || 0))
     .forEach(s => {
       (s.items || []).forEach(it => {
-        if(ux_regCatOfItem(it) !== cat) return;
+        if(!ux_regCatMatch(ux_regCatOfItem(it), cat)) return;
         let batchNo = "\u2014";
         const p = it.pid && typeof prodById === "function" ? prodById(it.pid) : null;
         if(it.batches && it.batches.length && p){
@@ -418,6 +439,7 @@ function ux_regPrint(id){
     + '<table>' + head + body + tot + '</table>'
     + '<div class="sign" style="margin-top:40px"><span>Dealer signature: ______________</span><span style="float:right">Inspector signature: ______________</span></div>', true);
   log("Register printed", d.title + " (" + period + ")");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ux_regOpen(id){ ux_regSel = id; render(); }
 function ux_regBack(){ ux_regSel = ""; render(); }
@@ -499,12 +521,12 @@ function ux_loadDemoData(){
 
   // ---- Companies (6) ----
   const cmps = [
-    ["Sona Fertilizers", "national", "Fertilizer", "0300-1112233", "Layyah"],
-    ["FFC", "national", "Fertilizer", "0300-2223344", "Layyah"],
-    ["Engro Fertilizers", "multinational", "Fertilizer", "0300-3334455", "Multan"],
-    ["Agronic Pakistan", "national", "Pesticide", "0300-4445566", "Lahore"],
-    ["Jalandhar Seeds", "national", "Seed", "0300-5556677", "Okara"],
-    ["Agri Friend International", "national", "Micronutrient", "0300-6667788", "Faisalabad"]
+    ["Sona Fertilizers", "national", "fertilizer", "0300-1112233", "Layyah"],
+    ["FFC", "national", "fertilizer", "0300-2223344", "Layyah"],
+    ["Engro Fertilizers", "multinational", "fertilizer", "0300-3334455", "Multan"],
+    ["Agronic Pakistan", "national", "pesticide", "0300-4445566", "Lahore"],
+    ["Jalandhar Seeds", "national", "seed", "0300-5556677", "Okara"],
+    ["Agri Friend International", "national", "other", "0300-6667788", "Faisalabad"]
   ].map(c => ({id:dUid("cmp"), ts:t, name:c[0], type:c[1], category:c[2], phone:c[3], address:c[4], demo:true}));
 
   // ---- Extra warehouse (Shop + Godown seed mein pehle se hain) ----
@@ -540,9 +562,9 @@ function ux_loadDemoData(){
     ["Makai Seed", "SEED-MAKAI-BAG", "Seed", 4, "bag", 9800, 10500, 2, "medium", [[6, 9800, 20, 180, "MK-2411", "shop"]]],
     ["Lambda Cyhalothrin 1L", "PES-LAMBDA-1L", "Pesticide", 3, "bottle", 1450, 1800, 5, "high", [[30, 1450, 8, 20, "LM-2501", "shop"]]],
     ["Bifenthrin 10EC 1L", "PES-BIFEN-1L", "Pesticide", 3, "bottle", 1650, 2100, 5, "medium", [[22, 1650, 8, 120, "BF-2501", "shop"]]],
-    ["Glyphosate 1L", "PES-GLYPHO-1L", "Pesticide", 3, "bottle", 950, 1250, 5, "medium", [[14, 950, 8, 12, "GL-2501", "shop"]]],
-    ["Pendimethalin 1L", "PES-PENDI-1L", "Pesticide", 3, "bottle", 2100, 2600, 10, "low", [[9, 2100, 35, 90, "PD-2410", "shop"]]],
-    ["Paraquat 1L", "PES-PARAQ-1L", "Pesticide", 3, "bottle", 1350, 1700, 5, "low", [[4, 1350, 35, 80, "PQ-2410", "shop"]]],
+    ["Glyphosate 1L", "PES-GLYPHO-1L", "Weedicide", 3, "bottle", 950, 1250, 5, "medium", [[14, 950, 8, 12, "GL-2501", "shop"]]],
+    ["Pendimethalin 1L", "PES-PENDI-1L", "Weedicide", 3, "bottle", 2100, 2600, 10, "low", [[9, 2100, 35, 90, "PD-2410", "shop"]]],
+    ["Paraquat 1L", "PES-PARAQ-1L", "Weedicide", 3, "bottle", 1350, 1700, 5, "low", [[4, 1350, 35, 80, "PQ-2410", "shop"]]],
     ["Imidacloprid 500ml", "PES-IMIDA-500", "Pesticide", 3, "bottle", 850, 1100, 5, "medium", [[18, 850, 35, 150, "IM-2410", "shop"]]],
     ["Sulphur 80% 1kg", "MIC-SULPHUR-1KG", "Micronutrient", 5, "packet", 650, 850, 5, "low", [[3, 650, 22, -5, "SF-2411", "shop"]]],
     ["Zinc Sulphate 5kg", "MIC-ZINC-5KG", "Micronutrient", 5, "bag", 1800, 2200, 3, "medium", [[11, 1800, 22, 60, "ZN-2411", "shop"]]],
@@ -611,11 +633,15 @@ function ux_loadDemoData(){
     const discPct = o.discPct || 0;
     const disc = (o.discount || 0) + Math.round(sub * discPct / 100);
     const total = Math.max(0, sub - disc);
-    const paid = Math.min(total, o.paid || 0);
-    const method = o.method || (paid >= total ? "cash" : "credit");
+    const rawPaid = Math.min(total, o.paid || 0);
+    const method = o.method || (rawPaid >= total ? "cash" : "credit");
+    /* Split sale hamesha poori paid hoti hai (cash hissa + bank hissa = total);
+       def ki `paid` cash hissa hai — due kabhi 0 se zyada nahi hona chahiye. */
+    const paid = method === "split" ? total : rawPaid;
+    const cashPaid = method === "cash" ? paid : (method === "split" ? rawPaid : 0);
     const c = (sd[1] === null || sd[1] === undefined) ? null : cuss[sd[1]];
     sSeq++;
-    return {id:dUid("sale"), no:invNo(ds), date:ds, ts:T(sd[0], 9 + (sSeq % 9), (sSeq * 7) % 55), customerId:c ? c.id : null, customerName:c ? c.name : "Walk-in", walkin:!c, walkinPhone:"", items:its, subtotal:sub, discount:disc, discPct:discPct, total:total, paid:paid, due:total - paid, cashPaid:(method === "cash" || method === "split") ? paid : 0, method:method, by:"admin", cashier:o.cashier || "Bilal Ahmed", demo:true};
+    return {id:dUid("sale"), no:invNo(ds), date:ds, ts:T(sd[0], 9 + (sSeq % 9), (sSeq * 7) % 55), customerId:c ? c.id : null, customerName:c ? c.name : "Walk-in", walkin:!c, walkinPhone:"", items:its, subtotal:sub, discount:disc, discPct:discPct, total:total, paid:paid, due:total - paid, cashPaid:cashPaid, method:method, by:"admin", cashier:o.cashier || "Bilal Ahmed", demo:true};
   });
 
   // ---- Purchases (12) — received / partial / ordered mix ----
@@ -846,6 +872,7 @@ function ux_supFiltered(list){
       if(ux_supBal === "advance" && !(b < 0)) return false;
       if(ux_supBal === "clear" && b !== 0) return false;
     }
+    if(ux_supQ && ((s.name || "") + " " + (s.phone || "") + " " + (s.village || "") + " " + (s.address || "")).toLowerCase().indexOf(ux_supQ.toLowerCase()) < 0) return false;
     return true;
   });
 }
@@ -854,14 +881,16 @@ function ux_supSetFilter(kind, val){
   else if(kind === "bal") ux_supBal = val;
   render();
 }
-function ux_supClearFilters(){ ux_supArea = "all"; ux_supBal = "all"; render(); }
+function ux_supSearch(el){ const pos = el.selectionStart; ux_supQ = el.value; render(); keepSearchFocus("sup-search", pos); }
+function ux_supClearFilters(){ ux_supArea = "all"; ux_supBal = "all"; ux_supQ = ""; render(); }
 function ux_supFilterRow(){
   const areas = ux_supAreaCounts();
   const n = DB.suppliers.length;
   const nBal = k => DB.suppliers.filter(s => { const b = supBalance(s); return k === "due" ? b > 0 : k === "advance" ? b < 0 : b === 0; }).length;
   const areaOpts = Object.keys(areas).sort().map(v => '<option value="' + esc(v) + '"' + (ux_supArea === v ? " selected" : "") + '>' + esc(v) + ' (' + areas[v] + ')</option>').join("");
-  const any = ux_supArea !== "all" || ux_supBal !== "all";
+  const any = ux_supArea !== "all" || ux_supBal !== "all" || ux_supQ !== "";
   return '<div class="card mb"><div class="toolbar" style="margin-bottom:0">'
+    + '<input class="grow" id="sup-search" placeholder="Search name / phone / village..." value="' + esc(ux_supQ) + '" oninput="ux_supSearch(this)" autocomplete="off">'
     + '<label style="margin:0">Area:</label><select style="max-width:220px" onchange="ux_supSetFilter(\'area\',this.value)"><option value="all">Sab areas (' + n + ')</option>' + areaOpts + '</select>'
     + '<label style="margin:0">Balance:</label><select style="max-width:220px" onchange="ux_supSetFilter(\'bal\',this.value)"><option value="all">Sab (' + n + ')</option><option value="due"' + (ux_supBal === "due" ? " selected" : "") + '>Dena hai (' + nBal("due") + ')</option><option value="advance"' + (ux_supBal === "advance" ? " selected" : "") + '>Advance (' + nBal("advance") + ')</option><option value="clear"' + (ux_supBal === "clear" ? " selected" : "") + '>Clear (' + nBal("clear") + ')</option></select>'
     + (any ? '<button class="btn btn-ghost btn-sm" onclick="ux_supClearFilters()">Clear filters</button>' : "")

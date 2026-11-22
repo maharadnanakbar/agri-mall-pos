@@ -18,7 +18,7 @@
  *    isi /exec URL ko fetch POST karta hai (doPost action=admin) — pehla
  *    tareeqa har browser me khaali page dikhata tha (login form kabhi load
  *    nahi hota tha), naya tareeqa license API jaisa hai jo test shuda hai.
- *    Panel me loading message + 15s timeout + retry button bhi hai.
+ *    Panel me loading message + 60s timeout + retry button bhi hai.
  *  - v2.1 (20 Nov 2026): PASTE-PROOF fix — Apps Script editor me paste
  *    karne par panel ke code se backslash ghayab ho jate hain, jis se
  *    panel ka script toot jata tha aur loading par atka rehta tha. Is
@@ -35,6 +35,18 @@
  *    title), section nav, refined KPI cards; nayi cheezein: Settings me
  *    passcode change form, revenue-by-month chart, client detail view
  *    (row par click), activity CSV export. Key prefix AMPOS ho gaya.
+ *  - v1.3.0 (22 Nov 2026): central sync — license server hi sync server
+ *    hai (syncPush/syncPull, har shop ki apni spreadsheet Akbar ki Drive
+ *    me, SyncRegistry tab, syncSeq CAS + script lock); 2 devices per key
+ *    (PC + phone); admin panel me Last Sync column + device count.
+ *  - v1.3.0 audit fixes (22 Nov 2026): _db chunks plain-text format
+ *    (formula bug), cosmetic sync writes alag try/catch, unopenable shop
+ *    spreadsheet par loud fail (registry overwrite nahi), admin login
+ *    brute-force lockout (5 fails = 15 min), panel 60s timeout +
+ *    issue/extend re-check, syncPush DB validation, _db chunks sort,
+ *    adminDelete registry cleanup, revenue me expired clients, CSV
+ *    UTF-8 BOM, API_URL live deployment se, setPasscode guard, apiCheck
+ *    device-bind log.
  *  - Data: "Agri Mall POS Licenses" Google Sheet (aap ke account me rehti
  *    hai). Script usi sheet se bound ho to wahi use hoti hai, warna naam
  *    se dhoond kar — na mile to nayi bana leta hai.
@@ -57,6 +69,12 @@ var YEAR_MS = 365 * 86400000;
 var ACT_TAB_NAME = 'Activity';
 var ACT_HEADERS = ['time', 'action', 'shopName', 'key', 'detail'];
 var SETTINGS_PROP = 'SETTINGS';
+/* Panel ka API endpoint — doGet() isay live deployment URL se badal deta
+   hai (ScriptApp.getService().getUrl()); ye sirf fallback hai agar wo
+   call fail ho jaye. Panel ke andar window.location se URL nahi liya ja
+   sakta — page script.googleusercontent.com iframe me chalta hai, /exec
+   URL par nahi. */
+var API_URL_DEFAULT = 'https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec';
 
 /* ---------------- key format + checksum (app se match karta hai) ---------------- */
 function keyChecksum_(first12) {
@@ -73,6 +91,10 @@ function makeKey_() {
 }
 function keyFormatValid_(key) {
   return /^AMPOS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(key || '');
+}
+/* machineId column me comma-separated list hoti hai (2 devices tak — PC + phone) */
+function boundList_(v) {
+  return String(v || '').split(',').map(function(s) { return s.trim(); }).filter(function(s) { return !!s; });
 }
 
 /* ---------------- sheet access ---------------- */
@@ -119,6 +141,8 @@ function doPost(e) {
     if (req.action === 'activate') out = apiActivate(req);
     else if (req.action === 'check') out = apiCheck(req);
     else if (req.action === 'admin') out = adminApi_(req);
+    else if (req.action === 'syncPush') out = syncPush_(req);
+    else if (req.action === 'syncPull') out = syncPull_(req);
     else out = { ok: false, error: 'Unknown action: ' + req.action };
   } catch (err) {
     out = { ok: false, error: 'Server error: ' + err };
@@ -158,11 +182,16 @@ function apiActivate(req) {
   var status = v[2];
   if (status === 'revoked') return { ok: false, status: 'revoked', error: 'Ye license revoke ho gayi hai.' };
   if (status === 'active') {
-    // Dobara activation (reinstall): usi PC par OK, doosre PC par mana.
+    // Dobara activation: bound device par OK; naya device 2nd slot khaali ho to bind ho jata hai.
     if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
       return { ok: false, status: 'expired', type: v[1], expiresAt: Number(v[8]), error: 'License expire ho gayi hai.' };
-    if (v[6] && v[6] !== String(req.machineId || ''))
-      return { ok: false, error: 'Ye key doosre computer par activate hai — Akbar se PC reset karwayein.' };
+    var bound = boundList_(v[6]);
+    var mid = String(req.machineId || '').trim();
+    if (bound.indexOf(mid) < 0) {
+      if (bound.length >= SYNC_MAX_DEVICES)
+        return { ok: false, error: '2 devices pehle se active hain — Akbar se PC reset karwayein.' };
+      if (mid) { bound.push(mid); updateRow_(row.row, { machineId: bound.join(',') }); }
+    }
     return { ok: true, type: v[1], activatedAt: Number(v[7] || 0), expiresAt: v[8] ? Number(v[8]) : null };
   }
   // status 'issued' -> pehli activation
@@ -180,12 +209,16 @@ function apiCheck(req) {
   var v = row.values;
   if (v[2] === 'revoked') return { ok: false, status: 'revoked', error: 'License revoke ho gayi hai.' };
   if (v[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui.' };
-  if (v[6] && v[6] !== String(req.machineId || ''))
-    return { ok: false, error: 'Ye key doosre computer par activate hai.' };
+  var bound = boundList_(v[6]);
+  var mid = String(req.machineId || '').trim();
+  var upd = { lastCheck: Date.now() };
+  if (bound.indexOf(mid) < 0) {
+    if (bound.length >= SYNC_MAX_DEVICES)
+      return { ok: false, error: '2 devices pehle se active hain — Akbar se PC reset karwayein.' };
+    if (mid) { bound.push(mid); upd.machineId = bound.join(','); logActivity_('device-bound', v[3] || '', key, mid); }
+  }
   if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
     return { ok: false, status: 'expired', type: v[1], expiresAt: Number(v[8]), error: 'License expire ho gayi hai.' };
-  var upd = { lastCheck: Date.now() };
-  if (!v[6] && req.machineId) upd.machineId = String(req.machineId); // PC reset ke baad dobara bind
   updateRow_(row.row, upd);
   var daysLeft = v[1] === 'lifetime' ? null : Math.ceil((Number(v[8]) - Date.now()) / 86400000);
   return { ok: true, status: 'active', type: v[1], expiresAt: v[8] ? Number(v[8]) : null, daysLeft: daysLeft };
@@ -199,14 +232,52 @@ function adminSetPasscode(pass) {
   var props = PropertiesService.getScriptProperties();
   if (props.getProperty('ADMIN_PASSCODE')) return { ok: false, error: 'Passcode pehle se set hai.' };
   if (!pass || String(pass).length < 4) return { ok: false, error: 'Passcode kam az kam 4 harf ka ho.' };
+  // First-come takeover rokna: licenses pehle se hon to panel se passcode
+  // set nahi ho sakta (warna /exec URL janne wala koi bhi admin ban jata).
+  // Owner editor ki Project Settings > Script Properties me ADMIN_PASSCODE khud set kare.
+  var data = getSheet_().getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (data[i][0]) return { ok: false, error: 'Passcode set nahi ho sakta — licenses pehle se maujood hain. Owner Apps Script editor ki Project Settings > Script Properties mein ADMIN_PASSCODE khud set karein.' };
+  }
   props.setProperty('ADMIN_PASSCODE', String(pass));
   return { ok: true };
 }
 function adminCheckPass_(pass) {
+  if (adminLockLeft_() > 0) return false;
   var saved = PropertiesService.getScriptProperties().getProperty('ADMIN_PASSCODE');
   return !!saved && String(pass) === saved;
 }
-function adminLogin(pass) { return { ok: adminCheckPass_(pass) }; }
+/* M11: brute-force lockout — 5 ghalat login ke baad 15 minute ka lock.
+   Counter + lock timestamp Script Properties me (global — Apps Script me
+   per-IP pehchan aasani se nahi milti). Lock ke dauran har admin op band
+   hai (adminCheckPass_ false deta hai); kamyab login counter reset karta hai. */
+var ADMIN_MAX_FAILS = 5;
+var ADMIN_LOCK_MS = 15 * 60000;
+var ADMIN_FAIL_PROP = 'ADMIN_FAIL_COUNT';
+var ADMIN_LOCK_PROP = 'ADMIN_LOCKED_UNTIL';
+function adminLockLeft_() {
+  var until = Number(PropertiesService.getScriptProperties().getProperty(ADMIN_LOCK_PROP) || 0);
+  var left = until - Date.now();
+  return left > 0 ? left : 0;
+}
+function adminLogin(pass) {
+  var props = PropertiesService.getScriptProperties();
+  var left = adminLockLeft_();
+  if (left > 0) return { ok: false, error: 'Bohat zyada ghalat koshishein — ' + Math.ceil(left / 60000) + ' minute baad dobara koshish karein.' };
+  if (!props.getProperty('ADMIN_PASSCODE')) return { ok: false, error: 'Passcode abhi set nahi hua.' };
+  if (adminCheckPass_(pass)) {
+    props.deleteProperty(ADMIN_FAIL_PROP);
+    props.deleteProperty(ADMIN_LOCK_PROP);
+    return { ok: true };
+  }
+  var fails = Number(props.getProperty(ADMIN_FAIL_PROP) || 0) + 1;
+  props.setProperty(ADMIN_FAIL_PROP, fails);
+  if (fails >= ADMIN_MAX_FAILS) {
+    props.setProperty(ADMIN_LOCK_PROP, Date.now() + ADMIN_LOCK_MS);
+    return { ok: false, error: 'Bohat zyada ghalat koshishein — 15 minute ke liye lock ho gaya hai.' };
+  }
+  return { ok: false, error: 'Ghalat passcode.' };
+}
 function adminChangePasscode(oldPass, newPass) {
   if (!adminCheckPass_(oldPass)) return { ok: false, error: 'Purana passcode ghalat hai.' };
   if (!newPass || String(newPass).length < 4) return { ok: false, error: 'Naya passcode kam az kam 4 harf ka ho.' };
@@ -216,16 +287,21 @@ function adminChangePasscode(oldPass, newPass) {
 // Passcode bhool jayein to: Apps Script editor me is function ko select kar ke
 // Run dabayein — passcode delete ho jayega, panel dobara naya banane ko kahega.
 function resetAdminPasscode() {
-  PropertiesService.getScriptProperties().deleteProperty('ADMIN_PASSCODE');
+  var props = PropertiesService.getScriptProperties();
+  props.deleteProperty('ADMIN_PASSCODE');
+  props.deleteProperty(ADMIN_FAIL_PROP);
+  props.deleteProperty(ADMIN_LOCK_PROP);
 }
 function adminList(pass) {
   if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
   var data = getSheet_().getDataRange().getValues();
   var clients = [];
   var now = Date.now();
+  var regMap = syncRegistryMap_();
   for (var i = 1; i < data.length; i++) {
     var v = data[i];
     if (!v[0]) continue;
+    var reg = regMap[String(v[0]).toUpperCase().trim()] || null;
     var status = v[2];
     var daysLeft = null;
     if (status === 'active' && v[1] !== 'lifetime' && v[8]) {
@@ -237,6 +313,9 @@ function adminList(pass) {
       shopName: v[3] || '', owner: v[4] || '', phone: v[5] || '',
       machineBound: !!v[6],
       machineId: v[6] || '',
+      deviceCount: boundList_(v[6]).length,
+      lastSyncAt: reg ? reg.lastSyncAt : null,
+      syncSeq: reg ? reg.syncSeq : 0,
       activatedAt: v[7] ? Number(v[7]) : null,
       expiresAt: v[8] ? Number(v[8]) : null,
       lastCheck: v[9] ? Number(v[9]) : null,
@@ -294,6 +373,10 @@ function adminDelete(pass, key) {
   var row = findRow_(String(key || '').toUpperCase().trim());
   if (!row) return { ok: false, error: 'Key nahi mili.' };
   getSheet_().deleteRow(row.row);
+  // Registry pointer bhi hatayein taake mustaqbil ki key se takrao na ho;
+  // shop ki sync spreadsheet backup ke tor par Drive me rehti hai (delete nahi hoti).
+  var reg = findSyncRow_(String(key || '').toUpperCase().trim());
+  if (reg) getSyncRegistrySheet_().deleteRow(reg.row);
   logActivity_('deleted', row.values[3] || '', key, '');
   return { ok: true };
 }
@@ -370,13 +453,397 @@ function adminActivity(pass) {
   return { ok: true, activity: out };
 }
 
+/* ---------------- v1.3.0: central sync (license server = sync server) ----------------
+   Har shop ka data us ki apni spreadsheet me (Akbar ki Drive, folder
+   "Agri Mall POS Sync"); SyncRegistry tab key ko spreadsheet se jorta hai.
+   Server dumb store hai — merge app karti hai; push par syncSeq CAS hota hai. */
+
+var SYNC_REG_TAB = 'SyncRegistry';
+var SYNC_REG_HEADERS = ['key', 'spreadsheetId', 'url', 'shopName', 'createdAt', 'lastPushAt', 'lastPullAt', 'syncSeq'];
+var SYNC_CHUNK = 40000; // ek cell me itne characters (Google limit 50000 hai)
+var SYNC_FOLDER_NAME = 'Agri Mall POS Sync';
+var SYNC_MAX_DEVICES = 2; // 1 PC + 1 phone (design doc Q1)
+var SYNC_META_HEADERS = ['savedAt', 'updatedAt', 'syncSeq'];
+var SYNC_DB_HEADERS = ['chunk', 'data'];
+
+/* Pretty tabs: shop script ka PRETTY map (jaisa ka taisa) + SaaS collections
+   (warehouses, companies, stockTransfers, cheques, journals, users,
+   loginHistory). users me password hash/salt kabhi nahi — sirf pehchan. */
+var SYNC_PRETTY = {
+  products:  [['id','ID'],['name','Name / نام'],['sku','SKU / کوڈ'],['barcode','Barcode / بارکوڈ'],['category','Category / قسم'],['manufacturer','Company / کمپنی'],['unit','Unit / اکائی'],['cost','Cost / قیمت خرید'],['price','Price / قیمت فروخت'],['stock','Stock / اسٹاک'],['alertQty','Alert Qty / کم اسٹاک حد'],['batchNo','Batch No / بیچ نمبر'],['mfg','Mfg Date / تیاری'],['exp','Expiry / میعاد'],['notes','Notes / نوٹ'],['active','Active / فعال']],
+  customers: [['id','ID'],['name','Name / نام'],['phone','Phone / فون'],['village','Village / گاؤں'],['accType','Account Type / کھاتہ قسم'],['ledgerType','Ledger Type / لیجر'],['creditLimit','Credit Limit / ادھار حد'],['address','Address / پتہ']],
+  suppliers: [['name','Name / نام'],['phone','Phone / فون'],['address','Address / پتہ'],['notes','Notes / نوٹ']],
+  sales:     [['id','ID'],['no','Invoice No / انوائس'],['date','Date / تاریخ'],['ts','TS'],['customerId','Customer ID'],['customerName','Customer / گاہک'],['walkin','Walk-in'],['itemsJSON','Items'],['subtotal','Subtotal / ذیلی رقم'],['discount','Discount / رعایت'],['total','Total / کل رقم'],['paid','Paid / وصول شدہ'],['due','Due / بقایا'],['cashPaid','Cash Paid / نقد وصول'],['method','Method / طریقہ'],['by','By / بیچنے والا'],['cashier','Cashier / کیشیئر'],['profit','Profit / منافع']],
+  purchases: [['id','ID'],['date','Date / تاریخ'],['supplier','Supplier / سپلائر'],['phone','Phone / فون'],['invoiceRef','Invoice Ref / بل نمبر'],['itemsJSON','Items'],['goodsTotal','Goods Total'],['freight','Freight / کرایہ'],['labour','Labour / مزدوری'],['otherCost','Other / دیگر'],['landed','Landed / کل خرچ'],['total','Total / کل رقم'],['advance','Advance / پیشگی'],['balance','Balance / بقایا'],['status','Status / حالت']],
+  payments:  [['id','ID'],['no','Receipt No / رسید'],['date','Date / تاریخ'],['type','Type / قسم'],['amount','Amount / رقم'],['method','Method / طریقہ'],['status','Status / حالت'],['accountName','Account / کھاتہ'],['ref','Ref / حوالہ'],['purpose','Purpose / مقصد'],['notes','Notes / نوٹ'],['by','By']],
+  holds:     [['id','ID'],['date','Date / تاریخ'],['customerId','Customer ID'],['customerName','Customer / گاہک'],['walkinPhone','Phone / فون'],['itemsJSON','Items'],['subtotal','Subtotal / ذیلی رقم'],['discount','Discount / رعایت'],['total','Total / کل رقم'],['advance','Advance / پیشگی'],['status','Status / حالت'],['notes','Notes / نوٹ'],['by','By']],
+  tempLedger:[['id','ID'],['date','Date / تاریخ'],['name','Name / نام'],['phone','Phone / فون'],['type','Type / قسم'],['amount','Amount / رقم'],['notes','Notes / نوٹ'],['ts','TS']],
+  parked:    [['id','ID'],['ts','TS'],['customerName','Customer / گاہک'],['itemsJSON','Items'],['total','Total / کل رقم']],
+  logs:      [['ts','TS'],['action','Action / عمل'],['detail','Detail / تفصیل']],
+  warehouses: [['id','ID'],['name','Name / نام'],['type','Type / قسم'],['address','Address / پتہ'],['active','Active / فعال'],['ts','TS']],
+  companies: [['id','ID'],['name','Name / نام'],['type','Type / قسم'],['category','Category'],['phone','Phone / فون'],['address','Address / پتہ']],
+  stockTransfers: [['id','ID'],['date','Date / تاریخ'],['productId','Product ID'],['productName','Product / چیز'],['fromWarehouseId','From / سے'],['toWarehouseId','To / تک'],['qty','Qty / مقدار'],['unit','Unit / اکائی'],['cost','Cost / لاگت'],['note','Note / نوٹ'],['by','By']],
+  cheques:   [['id','ID'],['chequeNo','Cheque No / چیک نمبر'],['bank','Bank / بینک'],['partyName','Party / فریق'],['direction','Direction / سمت'],['amount','Amount / رقم'],['issueDate','Issue Date / اجرا'],['dueDate','Due Date / میعاد'],['status','Status / حالت'],['note','Note / نوٹ']],
+  journals:  [['id','ID'],['date','Date / تاریخ'],['fromAccountId','From / سے'],['toAccountId','To / تک'],['amount','Amount / رقم'],['note','Note / نوٹ']],
+  users:     [['id','ID'],['username','Username'],['name','Name / نام'],['role','Role / کردار'],['active','Active / فعال']],
+  loginHistory: [['id','ID'],['username','Username'],['name','Name / نام'],['loginAt','Login / لاگ ان'],['logoutAt','Logout / لاگ آؤٹ']]
+};
+
+/* ---------------- auth: key + bound device + active status ---------------- */
+function syncAuth_(req) {
+  var key = String(req.key || '').toUpperCase().trim();
+  if (!keyFormatValid_(key)) return { ok: false, error: 'Key ka format ghalat hai.' };
+  var row = findRow_(key);
+  if (!row) return { ok: false, error: 'Key nahi mili.' };
+  var v = row.values;
+  if (v[2] === 'revoked') return { ok: false, status: 'revoked', error: 'License revoke ho gayi hai — sync band hai.' };
+  if (v[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui.' };
+  if (v[2] !== 'active') return { ok: false, error: 'License active nahi hai — sync band hai.' };
+  if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
+    return { ok: false, status: 'expired', error: 'License expire ho gayi hai — sync band hai. Renew ke baad sync dobara chalegi.' };
+  var mid = String(req.machineId || '').trim();
+  var bound = String(v[6] || '').split(',').map(function(s) { return s.trim(); }).filter(function(s) { return !!s; });
+  if (!mid || bound.indexOf(mid) < 0)
+    return { ok: false, error: 'Ye device is license se attach nahi hai — pehle isi key se activate karein.' };
+  return { ok: true, key: key, shopName: v[3] || '', row: row };
+}
+
+/* ---------------- lock: CAS atomic + pull snapshot consistent ---------------- */
+function syncWithLock_(fn) {
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+  } catch (e) {
+    return { ok: false, error: 'busy' };
+  }
+  try { return fn(); }
+  finally { lock.releaseLock(); }
+}
+
+/* ---------------- registry: key -> shop spreadsheet ---------------- */
+function getSyncRegistrySheet_() {
+  var ss = getSpreadsheet_();
+  var sh = ss.getSheetByName(SYNC_REG_TAB);
+  if (!sh) {
+    sh = ss.insertSheet(SYNC_REG_TAB);
+    sh.appendRow(SYNC_REG_HEADERS);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function findSyncRow_(key) {
+  var data = getSyncRegistrySheet_().getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0] || '').toUpperCase().trim() === key) return { row: i + 1, values: data[i] };
+  }
+  return null;
+}
+/* adminList ka join: har key ke liye aakhri sync + seq. */
+function syncRegistryMap_() {
+  var data = getSyncRegistrySheet_().getDataRange().getValues();
+  var m = {};
+  for (var i = 1; i < data.length; i++) {
+    var v = data[i];
+    if (!v[0]) continue;
+    var last = Math.max(Number(v[5] || 0), Number(v[6] || 0));
+    m[String(v[0]).toUpperCase().trim()] = { lastSyncAt: last || null, syncSeq: Number(v[7] || 0) };
+  }
+  return m;
+}
+function syncTouchRegistry_(key, field, value) {
+  var reg = findSyncRow_(key);
+  if (!reg) return;
+  var col = 0;
+  if (field === 'lastPushAt') col = 6;
+  if (field === 'lastPullAt') col = 7;
+  if (field === 'syncSeq') col = 8;
+  if (col) getSyncRegistrySheet_().getRange(reg.row, col).setValue(value);
+}
+
+/* ---------------- per-shop spreadsheet: find-or-create / open ---------------- */
+function getSyncFolder_() {
+  var folders = DriveApp.getFoldersByName(SYNC_FOLDER_NAME);
+  if (folders.hasNext()) return folders.next();
+  return DriveApp.createFolder(SYNC_FOLDER_NAME);
+}
+function getShopSpreadsheet_(key, shopName) {
+  var reg = findSyncRow_(key);
+  if (reg && reg.values[1]) {
+    // Registry me id maujood hai: ya to wohi spreadsheet kholna hai, ya
+    // loud fail karna hai. Nayi spreadsheet bana kar registry overwrite
+    // karna MANA hai — warna asli data orphan ho jata hai (M10).
+    var existing = null;
+    try { existing = SpreadsheetApp.openById(String(reg.values[1])); } catch (e) { existing = null; }
+    if (existing) return existing;
+    throw new Error('Shop spreadsheet nahi khul rahi — data mehfooz rakhne ke liye sync rok di gayi hai. Akbar se rabta karein.');
+  }
+  var name = 'Agri Mall POS Sync - ' + (shopName || key) + ' (' + key + ')';
+  var ss = SpreadsheetApp.create(name);
+  try {
+    var folder = getSyncFolder_();
+    var file = DriveApp.getFileById(ss.getId());
+    folder.addFile(file);
+    DriveApp.getRootFolder().removeFile(file);
+  } catch (e) { }
+  var now = Date.now();
+  var sh = getSyncRegistrySheet_();
+  if (reg) {
+    sh.getRange(reg.row, 2).setValue(ss.getId());
+    sh.getRange(reg.row, 3).setValue(ss.getUrl());
+    sh.getRange(reg.row, 4).setValue(shopName || '');
+  } else {
+    sh.appendRow([key, ss.getId(), ss.getUrl(), shopName || '', now, '', '', 0]);
+  }
+  return ss;
+}
+function openShopSpreadsheet_(key) {
+  var reg = findSyncRow_(key);
+  if (!reg || !reg.values[1]) return null;
+  try { return SpreadsheetApp.openById(String(reg.values[1])); }
+  catch (e) { return null; }
+}
+
+/* ---------------- sheet helpers (shop script jaisa shape) ---------------- */
+function getShopSheet_(ss, name) {
+  var sh = ss.getSheetByName(name);
+  if (!sh) sh = ss.insertSheet(name);
+  return sh;
+}
+function clearSyncValues_(sh, ncols) {
+  var maxR = sh.getMaxRows();
+  if (maxR > 1) sh.getRange(2, 1, maxR - 1, ncols).clearContent();
+}
+function styleSyncHeader_(sh, ncols) {
+  sh.getRange(1, 1, 1, ncols).setFontWeight('bold').setBackground('#0e5c3f').setFontColor('#ffffff');
+  sh.setFrozenRows(1);
+}
+
+/* ---------------- _meta: savedAt + syncSeq ---------------- */
+function readShopMeta_(ss) {
+  var meta = ss.getSheetByName('_meta');
+  if (!meta || meta.getLastRow() < 2) return { savedAt: 0, seq: 0 };
+  var v = meta.getRange(2, 1, 1, 3).getValues()[0];
+  return { savedAt: Number(v[0] || 0), seq: Number(v[2] || 0) };
+}
+function writeShopMeta_(ss, savedAt, seq) {
+  var meta = getShopSheet_(ss, '_meta');
+  clearSyncValues_(meta, 3);
+  meta.getRange(1, 1, 1, 3).setValues([SYNC_META_HEADERS]);
+  meta.getRange(2, 1, 1, 3).setValues([[savedAt, new Date(), seq]]);
+}
+
+/* ---------------- _db: poora DB, chunked JSON ---------------- */
+function readShopDb_(ss) {
+  var dbSh = ss.getSheetByName('_db');
+  if (!dbSh || dbSh.getLastRow() < 2) return null;
+  var vals = dbSh.getRange(2, 1, dbSh.getLastRow() - 1, 2).getValues();
+  var chunks = [];
+  for (var i = 0; i < vals.length; i++) {
+    if (vals[i][1] !== '' && vals[i][1] !== null && vals[i][1] !== undefined)
+      chunks.push({ n: Number(vals[i][0] || 0), data: vals[i][1] });
+  }
+  if (!chunks.length) return null;
+  chunks.sort(function(a, b) { return a.n - b.n; });
+  try { return JSON.parse(chunks.map(function(c) { return c.data; }).join('')); }
+  catch (e) { return { corrupt: true }; }
+}
+function writeShopDb_(ss, db) {
+  var blob = JSON.stringify(db);
+  var parts = [];
+  for (var i = 0; i < blob.length; i += SYNC_CHUNK) parts.push(blob.substring(i, i + SYNC_CHUNK));
+  var dbSh = getShopSheet_(ss, '_db');
+  clearSyncValues_(dbSh, 2);
+  dbSh.getRange(1, 1, 1, 2).setValues([SYNC_DB_HEADERS]);
+  if (parts.length) {
+    var rows = parts.map(function(p, idx) { return [idx + 1, p]; });
+    // M8: pehle plain-text format — warna '=' '+' '-' '@' se shuru hone
+    // wala chunk Sheets me formula ban jata hai aur server copy kharab ho jati hai.
+    var rng = dbSh.getRange(2, 1, rows.length, 2);
+    rng.setNumberFormat('@');
+    rng.setValues(rows);
+  }
+}
+
+/* ---------------- pretty tabs + settings + top items + light dashboard ---------------- */
+function syncCalcProfit_(s) {
+  var p = 0;
+  (s.items || []).forEach(function(it) {
+    p += Number(it.qty || 0) * (Number(it.rate || 0) - Number(it.cost || 0));
+  });
+  return Math.round(p - Number(s.discount || 0));
+}
+function flatSyncRow_(obj, cols) {
+  return cols.map(function(c) {
+    var k = c[0];
+    var v = obj[k];
+    if (k === 'itemsJSON') v = JSON.stringify(obj.items || []);
+    if (k === 'profit') v = syncCalcProfit_(obj);
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'object') return JSON.stringify(v);
+    return v;
+  });
+}
+function writeShopPrettyTabs_(ss, db) {
+  Object.keys(SYNC_PRETTY).forEach(function(tab) {
+    var cols = SYNC_PRETTY[tab];
+    var rows = db[tab] || [];
+    if (tab === 'logs') rows = rows.slice(-300);
+    if (tab === 'loginHistory') rows = rows.slice(-200);
+    var sh = getShopSheet_(ss, tab);
+    clearSyncValues_(sh, cols.length);
+    sh.getRange(1, 1, 1, cols.length).setValues([cols.map(function(c) { return c[1]; })]);
+    styleSyncHeader_(sh, cols.length);
+    if (rows.length) {
+      var data = rows.map(function(r) { return flatSyncRow_(r, cols); });
+      sh.getRange(2, 1, data.length, cols.length).setValues(data);
+    }
+  });
+  var s = db.settings || {};
+  var sSh = getShopSheet_(ss, 'settings');
+  clearSyncValues_(sSh, 2);
+  sSh.getRange(1, 1, 1, 2).setValues([['Key', 'Value']]);
+  styleSyncHeader_(sSh, 2);
+  var keys = Object.keys(s);
+  if (keys.length) {
+    var srows = keys.map(function(k) {
+      var v = s[k];
+      return [k, (typeof v === 'object') ? JSON.stringify(v) : v];
+    });
+    sSh.getRange(2, 1, srows.length, 2).setValues(srows);
+  }
+}
+function writeShopTopItems_(ss, db) {
+  var m = {};
+  (db.sales || []).forEach(function(s) {
+    (s.items || []).forEach(function(it) {
+      var k = it.pid || it.name;
+      if (!m[k]) m[k] = { name: it.name || '', unit: it.unit || '', qty: 0, amt: 0, prof: 0 };
+      m[k].qty += Number(it.qty || 0);
+      m[k].amt += Number(it.amount || 0);
+      m[k].prof += Number(it.qty || 0) * (Number(it.rate || 0) - Number(it.cost || 0));
+    });
+  });
+  var arr = Object.keys(m).map(function(k) { return m[k]; });
+  arr.sort(function(a, b) { return b.qty - a.qty; });
+  arr = arr.slice(0, 10);
+  var sh = getShopSheet_(ss, 'Top Items');
+  var cols = ['Product / چیز', 'Unit / اکائی', 'Qty Sold / فروخت مقدار', 'Amount / رقم', 'Profit / منافع'];
+  clearSyncValues_(sh, cols.length);
+  sh.getRange(1, 1, 1, cols.length).setValues([cols]);
+  styleSyncHeader_(sh, cols.length);
+  if (arr.length) {
+    var data = arr.map(function(r) { return [r.name, r.unit, r.qty, Math.round(r.amt), Math.round(r.prof)]; });
+    sh.getRange(2, 1, data.length, cols.length).setValues(data);
+  }
+}
+function syncCustBal_(c, db) {
+  var b = Number(c.opening) || 0;
+  if (c.openingDir === 'advance') b = -b;
+  (db.sales || []).forEach(function(s) { if (s.customerId === c.id) b += Number(s.total || 0) - Number(s.paid || 0); });
+  (db.payments || []).forEach(function(p) { if (p.accountId === c.id) b += p.type === 'out' ? Number(p.amount || 0) : -Number(p.amount || 0); });
+  return Math.round(b);
+}
+function writeShopLightDashboard_(ss, db) {
+  var sh = getShopSheet_(ss, 'Dashboard');
+  sh.clear();
+  var today = new Date().toISOString().slice(0, 10);
+  var sales = db.sales || [];
+  var cashToday = 0, ledToday = 0;
+  sales.forEach(function(s) {
+    if (s.date !== today) return;
+    if (s.method === 'credit') ledToday += Number(s.total || 0);
+    else cashToday += Number(s.total || 0);
+  });
+  var udhaar = 0;
+  (db.customers || []).forEach(function(c) {
+    var b = syncCustBal_(c, db);
+    if (b > 0) udhaar += b;
+  });
+  var stockCost = (db.products || []).reduce(function(a, p) { return a + Number(p.stock || 0) * Number(p.cost || 0); }, 0);
+  var rows = [
+    ['Agri Mall POS — Sync Dashboard', ''],
+    ['Last sync', new Date().toLocaleString()],
+    ['Shop', (db.settings && db.settings.shopName) || ''],
+    ['', ''],
+    ['Aaj ki cash sale', Math.round(cashToday)],
+    ['Aaj ki udhaar sale', Math.round(ledToday)],
+    ['Kul udhaar (baqi)', Math.round(udhaar)],
+    ['Stock value (cost)', Math.round(stockCost)],
+    ['Products', (db.products || []).length],
+    ['Customers', (db.customers || []).length],
+    ['Sales (kul)', sales.length],
+    ['Payments (kul)', (db.payments || []).length]
+  ];
+  sh.getRange(1, 1, rows.length, 2).setValues(rows);
+  sh.getRange(1, 1, 1, 2).setFontWeight('bold').setBackground('#0e5c3f').setFontColor('#ffffff');
+  sh.setColumnWidth(1, 220);
+  sh.setColumnWidth(2, 220);
+}
+
+/* ---------------- syncPush: CAS + dumb-store write ---------------- */
+function syncPush_(req) {
+  var auth = syncAuth_(req);
+  if (!auth.ok) return auth;
+  return syncWithLock_(function() {
+    var ss = openShopSpreadsheet_(auth.key);
+    var meta = ss ? readShopMeta_(ss) : { savedAt: 0, seq: 0 };
+    var baseSeq = (req.baseSeq === null || req.baseSeq === undefined) ? null : Number(req.baseSeq);
+    if ((baseSeq === null && meta.seq > 0) || (baseSeq !== null && baseSeq !== meta.seq))
+      return { ok: false, error: 'stale', savedAt: meta.savedAt, seq: meta.seq };
+    var db = req.db || {};
+    if (!db || typeof db !== 'object' || !db.settings)
+      return { ok: false, error: 'Data ghalat hai — app se dobara sync karein.' };
+    // Adhoora/kharab DB server ki achhi copy par overwrite na kare.
+    var needCols = ['products', 'customers', 'sales', 'purchases', 'payments'];
+    for (var ci = 0; ci < needCols.length; ci++) {
+      if (!Array.isArray(db[needCols[ci]]))
+        return { ok: false, error: 'Data adhoora hai (collection ghaib: ' + needCols[ci] + ') — app se dobara sync karein, server ka data nahi badla.' };
+    }
+    if (!ss) ss = getShopSpreadsheet_(auth.key, auth.shopName);
+    var savedAt = Math.max(Number(req.savedAt || 0), Number(meta.savedAt || 0), Number(db.savedAt || 0));
+    db.savedAt = savedAt;
+    var seq = meta.seq + 1;
+    writeShopDb_(ss, db);
+    writeShopMeta_(ss, savedAt, seq);
+    // M9: cosmetic writes (pretty tabs / top items / dashboard) ka fail
+    // hona push ko fail NA kare — _db + _meta + seq pehle hi update ho
+    // chuke hote hain, is liye inhe alag try/catch me chalayein.
+    try { writeShopPrettyTabs_(ss, db); } catch (e) { }
+    try { writeShopTopItems_(ss, db); } catch (e) { }
+    try { writeShopLightDashboard_(ss, db); } catch (e) { }
+    syncTouchRegistry_(auth.key, 'lastPushAt', Date.now());
+    syncTouchRegistry_(auth.key, 'syncSeq', seq);
+    return { ok: true, savedAt: savedAt, seq: seq };
+  });
+}
+
+/* ---------------- syncPull: read snapshot (kabhi create nahi karta) ---------------- */
+function syncPull_(req) {
+  var auth = syncAuth_(req);
+  if (!auth.ok) return auth;
+  return syncWithLock_(function() {
+    var ss = openShopSpreadsheet_(auth.key);
+    if (!ss) return { ok: true, savedAt: 0, seq: 0, db: null };
+    var meta = readShopMeta_(ss);
+    var db = readShopDb_(ss);
+    if (db && db.corrupt) return { ok: false, error: 'Server ka data kharab hai — Akbar se rabta karein.' };
+    syncTouchRegistry_(auth.key, 'lastPullAt', Date.now());
+    return { ok: true, savedAt: meta.savedAt, seq: meta.seq, db: db };
+  });
+}
+
 /* ---------------- web app entry: ping (health check) ya admin panel ---------------- */
 function doGet(e) {
   var action = (e && e.parameter && e.parameter.action) || '';
   if (action === 'ping') {
     return jsonOut_({ ok: true, service: 'agri-mall-pos-license', time: Date.now() });
   }
-  return HtmlService.createHtmlOutput(PANEL_HTML)
+  var page = PANEL_HTML;
+  try {
+    var liveUrl = ScriptApp.getService().getUrl();
+    if (liveUrl) page = PANEL_HTML.split(API_URL_DEFAULT).join(liveUrl);
+  } catch (err) { }
+  return HtmlService.createHtmlOutput(page)
     .setTitle('Agri Mall POS — License Admin');
 }
 
@@ -600,7 +1067,7 @@ var PANEL_HTML = `<!DOCTYPE html>
       <button class="btn btn-ghost" onclick="downloadCSV()">CSV download karein</button>
     </div>
     <div class="tblwrap" style="margin-top:10px"><table>
-      <tr><th>Shop</th><th>Owner / Phone</th><th>Key</th><th>Type</th><th>Status</th><th>Expiry</th><th>Din baaki</th><th>PC</th><th>Action</th></tr>
+      <tr><th>Shop</th><th>Owner / Phone</th><th>Key</th><th>Type</th><th>Status</th><th>Expiry</th><th>Din baaki</th><th>PC</th><th>Last Sync</th><th>Action</th></tr>
       <tbody id="rows"></tbody>
     </table></div>
     <p class="small" id="list-msg"></p>
@@ -637,8 +1104,8 @@ function api(op, params, ok, onErr){
   var errFn = onErr || fail;
   var timer = setTimeout(function(){
     if (done) return; done = true;
-    errFn({ message: 'Server se jawab nahi aaya (15 second timeout) — internet check kar ke dobara koshish karein.' });
-  }, 15000);
+    errFn({ message: 'Server se jawab nahi aaya (60 second timeout) — internet check kar ke dobara koshish karein.' });
+  }, 60000);
   fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(body) })
     .then(function(r){ return r.json(); })
     .then(function(res){ if (done) return; done = true; clearTimeout(timer); ok(res); })
@@ -675,7 +1142,7 @@ function setPass(){
 function doLogin(){
   var p = el('pass').value;
   api('login', { passcode: p }, function(r){
-    if(!r.ok){ el('login-msg').textContent = 'Ghalat passcode.'; return; }
+    if(!r.ok){ el('login-msg').textContent = r.error || 'Ghalat passcode.'; return; }
     PASS = p;
     el('login-view').classList.add('hidden');
     el('main-view').classList.remove('hidden');
@@ -754,7 +1221,7 @@ function revenueBuckets(){
   var months = monthBuckets();
   months.forEach(function(m){ m.rev = 0; });
   CLIENTS.forEach(function(c){
-    if (c.status !== 'active' || !c.activatedAt) return;
+    if ((c.status !== 'active' && c.status !== 'expired') || !c.activatedAt) return;
     var d = new Date(c.activatedAt);
     var price = c.type === 'lifetime' ? SETTINGS.priceLifetime : SETTINGS.priceYear;
     for (var j = 0; j < months.length; j++) {
@@ -930,7 +1397,7 @@ function loadActivity(){
   }, function(){ el('activity-list').innerHTML = '<p class="small">Activity load nahi hui.</p>'; });
 }
 function actText(a){
-  var verbs = { issued: 'key issued', activated: 'license activate hui', revoked: 'license revoke hui', extended: 'license extend hui', 'pc-reset': 'PC reset hua', deleted: 'client delete hua' };
+  var verbs = { issued: 'key issued', activated: 'license activate hui', revoked: 'license revoke hui', extended: 'license extend hui', 'pc-reset': 'PC reset hua', deleted: 'client delete hua', 'device-bound': 'naya device attach hua' };
   return verbs[a.action] || a.action;
 }
 function fmtDateTime(ms){
@@ -939,6 +1406,13 @@ function fmtDateTime(ms){
   var hh = d.getHours();
   var mm = d.getMinutes();
   return d.getDate() + '/' + (d.getMonth()+1) + '/' + d.getFullYear() + ' ' + (hh < 10 ? '0' + hh : hh) + ':' + (mm < 10 ? '0' + mm : mm);
+}
+function fmtSyncTime(ms){
+  if(!ms) return '—';
+  var d = new Date(Number(ms));
+  var hh = d.getHours();
+  var mm = d.getMinutes();
+  return d.getDate() + '/' + (d.getMonth()+1) + ' ' + (hh < 10 ? '0' + hh : hh) + ':' + (mm < 10 ? '0' + mm : mm);
 }
 function renderActivity(){
   var h = '';
@@ -981,7 +1455,7 @@ function csvCell(v){
 }
 function buildCSV(list){
   var nl = String.fromCharCode(10);
-  var lines = ['Shop,Owner,Phone,Key,Type,Status,Activated,Expiry,Days Left'];
+  var lines = ['Shop,Owner,Phone,Key,Type,Status,Activated,Expiry,Days Left,Last Sync'];
   list.forEach(function(c){
     lines.push([
       csvCell(c.shopName), csvCell(c.owner), csvCell(c.phone), csvCell(c.key),
@@ -989,14 +1463,15 @@ function buildCSV(list){
       csvCell(c.status),
       csvCell(c.activatedAt ? fmtDate(c.activatedAt) : ''),
       csvCell(c.expiresAt ? fmtDate(c.expiresAt) : ''),
-      csvCell(c.daysLeft == null ? '' : c.daysLeft)
+      csvCell(c.daysLeft == null ? '' : c.daysLeft),
+      csvCell(c.lastSyncAt ? fmtSyncTime(c.lastSyncAt) : '')
     ].join(','));
   });
   return lines.join(nl);
 }
 function downloadCSV(){
   var csv = buildCSV(filteredClients());
-  var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  var blob = new Blob([String.fromCharCode(0xFEFF) + csv], { type: 'text/csv;charset=utf-8' });
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'agri-mall-pos-clients.csv';
@@ -1015,7 +1490,7 @@ function buildActivityCSV(){
 }
 function downloadActivityCSV(){
   var csv = buildActivityCSV();
-  var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  var blob = new Blob([String.fromCharCode(0xFEFF) + csv], { type: 'text/csv;charset=utf-8' });
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = 'agri-mall-pos-activity.csv';
@@ -1051,28 +1526,48 @@ function render(){
       '<td><span class="badge ' + badge + '">' + label + '</span></td>' +
       '<td>' + fmtDate(c.expiresAt) + '</td>' +
       '<td>' + (c.daysLeft == null ? '—' : c.daysLeft) + '</td>' +
-      '<td>' + (c.machineBound ? '✓' : '—') + '</td>' +
+      '<td>' + (c.deviceCount != null ? c.deviceCount + '/2' : (c.machineBound ? '✓' : '—')) + '</td>' +
+      '<td>' + fmtSyncTime(c.lastSyncAt) + '</td>' +
       '<td><button class="btn btn-green btn-sm" data-act="waClient" data-key="' + c.key + '">WhatsApp</button>' +
       (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" data-act="extendKey" data-key="' + c.key + '">+1 Year</button>' : '') +
       '<button class="btn btn-blue btn-sm" data-act="resetMachine" data-key="' + c.key + '">PC Reset</button>' +
       '<button class="btn btn-red btn-sm" data-act="revokeKey" data-key="' + c.key + '">Revoke</button>' +
       '<button class="btn btn-ghost btn-sm" data-act="deleteKey" data-key="' + c.key + '">Delete</button></td></tr>';
   });
-  el('rows').innerHTML = rows || '<tr><td colspan="9" class="small">Koi client nahi hai.</td></tr>';
+  el('rows').innerHTML = rows || '<tr><td colspan="10" class="small">Koi client nahi hai.</td></tr>';
   el('ccount').textContent = list.length;
 }
 function issueKey(){
   var shop = el('f-shop').value.trim();
   if(!shop){ alert('Shop Name zaroori hai.'); return; }
   var data = { shopName: shop, owner: el('f-owner').value.trim(), phone: el('f-phone').value.trim(), type: el('f-type').value, notes: el('f-notes').value.trim() };
+  var beforeKeys = {};
+  CLIENTS.forEach(function(c){ beforeKeys[c.key] = true; });
   api('issue', { data: data }, function(r){
     if(!r.ok){ alert(r.error); return; }
-    LAST_KEY = r.key; LAST_TYPE = data.type; LAST_PHONE = data.phone;
-    el('newkey-text').textContent = r.key + ' (' + (data.type === 'lifetime' ? 'Lifetime' : '1-Year') + ')';
-    el('newkey').classList.remove('hidden');
-    el('f-shop').value = ''; el('f-owner').value = ''; el('f-phone').value = ''; el('f-notes').value = '';
-    load();
+    showNewKey(r.key, data.type, data.phone);
+  }, function(e){
+    recheckList(function(list){
+      var f = null;
+      list.forEach(function(c){ if(!beforeKeys[c.key]) f = c; });
+      return f;
+    }, function(c){ showNewKey(c.key, c.type, c.phone); }, function(){ fail(e); });
   });
+}
+function showNewKey(key, type, phone){
+  LAST_KEY = key; LAST_TYPE = type; LAST_PHONE = phone;
+  el('newkey-text').textContent = key + ' (' + (type === 'lifetime' ? 'Lifetime' : '1-Year') + ')';
+  el('newkey').classList.remove('hidden');
+  el('f-shop').value = ''; el('f-owner').value = ''; el('f-phone').value = ''; el('f-notes').value = '';
+  load();
+}
+function recheckList(verify, onFound, onNotFound){
+  api('list', {}, function(r){
+    if(!r.ok){ onNotFound(); return; }
+    var list = r.clients || [];
+    var found = verify(list);
+    if(found){ CLIENTS = list; onFound(found); } else onNotFound();
+  }, onNotFound);
 }
 function copyKey(){
   var t = LAST_KEY;
@@ -1105,7 +1600,17 @@ function waClient(key){
 }
 function extendKey(key){
   if(!confirm('Is license ko 1 saal extend karein?')) return;
-  api('extend', { key: key }, function(r){ if(!r.ok) alert(r.error); else { alert('Extend ho gayi — nayi expiry: ' + fmtDate(r.expiresAt)); load(); } });
+  var before = null;
+  CLIENTS.forEach(function(c){ if(c.key === key) before = c; });
+  var oldExp = before ? Number(before.expiresAt || 0) : 0;
+  api('extend', { key: key }, function(r){ if(!r.ok) alert(r.error); else { alert('Extend ho gayi — nayi expiry: ' + fmtDate(r.expiresAt)); load(); } },
+  function(e){
+    recheckList(function(list){
+      var a = null;
+      list.forEach(function(c){ if(c.key === key) a = c; });
+      return (a && Number(a.expiresAt || 0) > oldExp) ? a : null;
+    }, function(a){ alert('Extend ho gayi — nayi expiry: ' + fmtDate(a.expiresAt)); load(); }, function(){ fail(e); });
+  });
 }
 function resetMachine(key){
   if(!confirm('Is client ka PC reset karein? (Naye computer par activate ho jayegi)')) return;
@@ -1147,6 +1652,8 @@ function showDetail(key){
     '<div class="k">Expiry</div><div class="v">' + fmtDate(c.expiresAt) + '</div>' +
     '<div class="k">Din baaki</div><div class="v">' + (c.daysLeft == null ? '—' : c.daysLeft) + '</div>' +
     '<div class="k">PC</div><div class="v">' + (c.machineId ? esc(c.machineId) : '— (PC bind nahi hua)') + '</div>' +
+    '<div class="k">Devices</div><div class="v">' + (c.deviceCount != null ? c.deviceCount + ' / 2' : (c.machineBound ? '1 / 2' : '—')) + '</div>' +
+    '<div class="k">Last Sync</div><div class="v">' + fmtSyncTime(c.lastSyncAt) + '</div>' +
     '<div class="k">Last check</div><div class="v">' + fmtDate(c.lastCheck) + '</div>' +
     '<div class="k">Notes</div><div class="v">' + esc(c.notes || '—') + '</div>' +
     '</div>';

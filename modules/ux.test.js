@@ -72,6 +72,7 @@ const monthStart = today.slice(0, 8) + '01';
       DB.products.push({id:'prd-pest-dmg',name:'Test Pesticide Damaged',sku:'T-3',category:'Pesticide',manufacturer:'',unit:'bottle',cost:300,price:500,stock:3,batches:[{id:'b3',qty:3,origQty:3,cost:300,date:'${today}',ref:'damaged in transit',expiry:'',batchNo:'B-DMG',mfg:''}],alertQty:5,active:true,ts:Date.now()});
       DB.products.push({id:'prd-seed',name:'Test Wheat Seed',sku:'T-4',category:'Seed',manufacturer:'',unit:'kg',cost:140,price:180,stock:50,batches:[{id:'b4',qty:50,origQty:50,cost:140,date:'${today}',ref:'purchase Test Supplier',expiry:'2027-12-31',batchNo:'B-SEED',mfg:''}],alertQty:5,active:true,ts:Date.now()});
       DB.products.push({id:'prd-fert',name:'Test Urea',sku:'T-5',category:'Fertilizer',manufacturer:'',unit:'bag',cost:3800,price:4200,stock:10,batches:[{id:'b5',qty:10,origQty:10,cost:3800,date:'${today}',ref:'purchase Test Supplier',expiry:'',batchNo:'B-UREA',mfg:''}],alertQty:5,active:true,ts:Date.now()});
+      DB.products.push({id:'prd-weed',name:'Test Weedicide Wheat',sku:'T-6',category:'Weedicide',manufacturer:'',unit:'bottle',cost:900,price:1200,stock:15,batches:[{id:'b6',qty:15,origQty:15,cost:900,date:'${today}',ref:'purchase Test Supplier',expiry:'2027-12-31',batchNo:'B-WEED',mfg:''}],alertQty:5,active:true,ts:Date.now()});
       DB.customers.push({id:'cus-a',name:'Test Customer A',phone:'0300-1111111',village:'Village X',accType:'regular',ledgerType:'regular',creditLimit:0,markupRate:0,seasonCloses:[],opening:0,openingDir:'owed',ts:Date.now()});
       DB.customers.push({id:'cus-b',name:'Test Customer B',phone:'0300-2222222',village:'Village X',accType:'credit',ledgerType:'season',creditLimit:50000,markupRate:0,seasonCloses:[],opening:0,openingDir:'owed',ts:Date.now()});
       DB.customers.push({id:'cus-c',name:'Test Customer C',phone:'0300-3333333',village:'Village Y',accType:'credit',ledgerType:'regular',creditLimit:0,markupRate:0,seasonCloses:[],opening:0,openingDir:'owed',ts:Date.now()});
@@ -80,6 +81,7 @@ const monthStart = today.slice(0, 8) + '01';
       DB.sales.push({id:'sale-1',no:'INV-TEST-0001',date:'${today}',ts:Date.now(),customerId:'cus-a',customerName:'Test Customer A',walkin:false,walkinPhone:'',items:[{pid:'prd-pest',name:'Test Pesticide Alpha',qty:2,unit:'bottle',rate:800,cost:500,amount:1600,batches:[{bid:'b1',qty:2}]},{pid:'prd-seed',name:'Test Wheat Seed',qty:5,unit:'kg',rate:180,cost:140,amount:900,batches:[{bid:'b4',qty:5}]}],subtotal:2500,discount:0,discPct:0,total:2500,paid:2500,due:0,cashPaid:2500,method:'cash',by:'admin',cashier:'Shop Owner'});
       DB.sales.push({id:'sale-2',no:'INV-TEST-0002',date:'${oldDate}',ts:Date.now(),customerId:'cus-a',customerName:'Test Customer A',walkin:false,walkinPhone:'',items:[{pid:'prd-seed',name:'Test Wheat Seed',qty:10,unit:'kg',rate:180,cost:140,amount:1800,batches:[]}],subtotal:1800,discount:0,discPct:0,total:1800,paid:1800,due:0,cashPaid:1800,method:'cash',by:'admin',cashier:'Shop Owner'});
       DB.sales.push({id:'sale-3',no:'INV-TEST-0003',date:'${today}',ts:Date.now(),customerId:null,customerName:'Walk-in',walkin:true,walkinPhone:'',items:[{pid:'prd-fert',name:'Test Urea',qty:1,unit:'bag',rate:4200,cost:3800,amount:4200,batches:[]}],subtotal:4200,discount:0,discPct:0,total:4200,paid:4200,due:0,cashPaid:4200,method:'cash',by:'admin',cashier:'Shop Owner'});
+      DB.sales.push({id:'sale-4',no:'INV-TEST-0004',date:'${today}',ts:Date.now(),customerId:'cus-a',customerName:'Test Customer A',walkin:false,walkinPhone:'',items:[{pid:'prd-weed',name:'Test Weedicide Wheat',qty:2,unit:'bottle',rate:1200,cost:900,amount:2400,batches:[{bid:'b6',qty:2}]}],subtotal:2400,discount:0,discPct:0,total:2400,paid:2400,due:0,cashPaid:2400,method:'cash',by:'admin',cashier:'Shop Owner'});
     `);
 
     // ==== 1. Guide search + view mapping ====
@@ -87,6 +89,10 @@ const monthStart = today.slice(0, 8) + '01';
     ok('guide search "backup" finds backup article', gBackup.some(a => a.id === 'backup'), 'found: ' + gBackup.map(a => a.id).join(','));
     const gSale = window.ux_guideSearchResults('sale');
     ok('guide search "sale" finds sale article', gSale.some(a => a.id === 'sale'));
+    const gLic = window.ux_guideSearchResults('license');
+    ok('guide search "license" finds license article', gLic.some(a => a.id === 'license'));
+    ok('guide search "offline" finds license article', window.ux_guideSearchResults('offline').some(a => a.id === 'license'));
+    ok('guide search "central" finds sync article', window.ux_guideSearchResults('central').some(a => a.id === 'sync'));
     ok('guide search gibberish finds nothing', window.ux_guideSearchResults('zzzqqqx').length === 0);
     ok('guide empty search returns all articles (>=8)', window.ux_guideSearchResults('').length >= 8, 'count=' + window.ux_guideSearchResults('').length);
     ok('help map: settings -> backup', window.ux_helpArticleFor('settings') === 'backup');
@@ -114,8 +120,14 @@ const monthStart = today.slice(0, 8) + '01';
     window.ux_setTheme('default');
     await wait(100);
     ok('theme default restores base green', doc.documentElement.style.getPropertyValue('--green').trim() === '#0e5c3f');
-    ok('theme settings html has 4 presets + custom pickers',
-      window.ux_themeSettingsHtml().indexOf('Deep Green') >= 0 && window.ux_themeSettingsHtml().indexOf('ux-c-primary') >= 0);
+    window.ux_setTheme('teal');
+    await wait(100);
+    ok('theme teal applies --green', doc.documentElement.style.getPropertyValue('--green').trim() === '#0f766e');
+    ok('theme teal sets sidebar var --green-d', doc.documentElement.style.getPropertyValue('--green-d').trim() === '#134e4a');
+    window.ux_setTheme('default');
+    await wait(100);
+    ok('theme settings html has 9 presets + custom pickers',
+      window.ux_themeSettingsHtml().indexOf('Deep Green') >= 0 && window.ux_themeSettingsHtml().indexOf('Teal') >= 0 && window.ux_themeSettingsHtml().indexOf('Coffee') >= 0 && window.ux_themeSettingsHtml().indexOf('ux-c-primary') >= 0);
 
     // ==== 4. Registers ====
     const pestStock = window.ux_registerRows('pest-stock');
@@ -150,6 +162,15 @@ const monthStart = today.slice(0, 8) + '01';
     window.ux_regPrint('pest-stock');
     const pa = doc.getElementById('print-area').innerHTML;
     ok('register print has letterhead + product', pa.indexOf('LIC-TEST-123') >= 0 && pa.indexOf('Test Pesticide Alpha') >= 0);
+    // v1.3.0: Weedicide category (gandum ki spray) — Pesticide register mein shaamil
+    ok('categories include Weedicide', W('PRODUCT_CATEGORIES.indexOf("Weedicide") >= 0'));
+    ok('product form offers Weedicide', window.catOptions('').indexOf('Weedicide') >= 0);
+    ok('pesticide stock register includes weedicide',
+      window.ux_registerRows('pest-stock').rows.some(r => r.join(' ').indexOf('Test Weedicide Wheat') >= 0));
+    ok('pesticide sale register includes weedicide sale',
+      window.ux_registerRows('pest-sale', monthStart, today).rows.some(r => r.join(' ').indexOf('Test Weedicide Wheat') >= 0 && r.join(' ').indexOf('INV-TEST-0004') >= 0));
+    ok('seed sale register excludes weedicide items',
+      !seedSale.rows.some(r => r.join(' ').indexOf('Test Weedicide Wheat') >= 0));
 
     // ==== 6. Accounts / suppliers filters ====
     ok('accounts filter: no filter shows all 3',

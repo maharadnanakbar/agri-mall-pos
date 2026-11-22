@@ -19,6 +19,7 @@ body{font-family:"Segoe UI",Arial,Helvetica,sans-serif; background:var(--bg); co
 .hidden{display:none !important}
 button{font-family:inherit; cursor:pointer}
 input,select,textarea{font-family:inherit; font-size:14px; padding:9px 11px; border:1px solid var(--line); border-radius:8px; width:100%; background:#fff; color:var(--ink)}
+input[type=checkbox],input[type=radio]{width:auto; padding:0}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--green); border-color:var(--green)}
 label{font-size:12.5px; color:var(--mut); display:block; margin:0 0 5px; font-weight:600}
 .row{display:flex; gap:12px} .row>*{flex:1}
@@ -305,7 +306,7 @@ hr.sep{border:none; border-top:1px solid var(--line); margin:16px 0}
       <p class="small mt">License key nahi hai? Apne dealer (Akbar Sons) se rabta karein.</p>
       <div class="welcome-contact">
         <button class="btn btn-green" onclick="waOpen('03447113080','Assalam-o-Alaikum, mujhe Agri Mall POS ki license key chahiye.')">WhatsApp: 0344-7113080</button>
-        <a class="btn btn-ghost" href="tel:+923447113080">Call: 0344-7113080</a>
+        <a class="btn btn-ghost" href="tel:+923447113080" onclick="openExternal('tel:+923447113080');return false;">Call: 0344-7113080</a>
       </div>
     </div>
     <p class="small mt">Agri Mall POS — Developed by Mahar Adnan Akbar<br><a href="#" onclick="waOpen('03447113080','Assalam-o-Alaikum, mujhe Agri Mall POS ke baare mein maloomat chahiye.');return false;" style="color:var(--green);font-weight:700">WhatsApp: 0344-7113080</a></p>
@@ -323,8 +324,8 @@ hr.sep{border:none; border-top:1px solid var(--line); margin:16px 0}
     <nav id="nav"><div class="nav-item" id="nav-dashboard" onclick="go('dashboard')"><span class="ic">▦</span>Dashboard</div><div class="nav-item" id="nav-payments" onclick="go('payments')"><span class="ic">⇅</span>Payments</div><div class="nav-item on" id="nav-sales" onclick="go('sales')"><span class="ic">🛒</span>Sales</div><div class="nav-item" id="nav-holds" onclick="go('holds')"><span class="ic">📥</span>Holds</div><div class="nav-item" id="nav-templedger" onclick="go('templedger')"><span class="ic">📝</span>Temp Ledger</div><div class="nav-item" id="nav-accounts" onclick="go('accounts')"><span class="ic">👥</span>Accounts</div><div class="nav-item" id="nav-inventory" onclick="go('inventory')"><span class="ic">📦</span>Inventory</div><div class="nav-item" id="nav-purchases" onclick="go('purchases')"><span class="ic">🚚</span>Purchases</div><div class="nav-item" id="nav-suppliers" onclick="go('suppliers')"><span class="ic">🏭</span>Suppliers</div><div class="nav-item" id="nav-reports" onclick="go('reports')"><span class="ic">📊</span>Reports</div><div class="nav-item" id="nav-logs" onclick="go('logs')"><span class="ic">📋</span>Logs</div><div class="nav-item" id="nav-settings" onclick="go('settings')"><span class="ic">⚙️</span>Settings</div></nav>
     <div class="side-foot">
       <div id="side-user">Logged in: Admin</div>
-      <div class="small" style="margin-top:4px">Agri Mall POS — Developed by Mahar Adnan Akbar</div>
-      <div class="small"><a href="#" onclick="waOpen('03447113080','Assalam-o-Alaikum, mujhe Agri Mall POS ke baare mein maloomat chahiye.');return false;" style="color:var(--green);font-weight:700">WhatsApp: 0344-7113080</a></div>
+      <div class="small" style="margin-top:4px;color:#fff;font-weight:600">Agri Mall POS — Developed by Mahar Adnan Akbar</div>
+      <div class="small"><a href="#" onclick="waOpen('03447113080','Assalam-o-Alaikum, mujhe Agri Mall POS ke baare mein maloomat chahiye.');return false;" style="color:#f0cd6e;font-weight:700">WhatsApp: 0344-7113080</a></div>
       <button class="btn btn-ghost btn-sm" onclick="logout()">Logout</button>
     </div>
   </aside>
@@ -342,7 +343,6 @@ hr.sep{border:none; border-top:1px solid var(--line); margin:16px 0}
         <span id="data-stamp" class="small muted">Data: 02/11/2026 10:48</span>
         <span class="datepill" id="app-ver" title="Is file ka version — nayi file me ye date nayi hogi">v30-29Oct2026</span>
         <button class="hide-amt" onclick="toggleAmt()" id="amt-btn">Hide Amounts</button>
-        <button class="btn btn-green btn-sm" onclick="saveToFile()" title="Poori app data ke saath file me save karein — isi file ko kholein, data mehfooz rahega">💾 Save</button>
         <button class="btn btn-green btn-sm" onclick="backupNow()">⇩ Backup Now</button>
       </div>
     </div>
@@ -359,7 +359,7 @@ hr.sep{border:none; border-top:1px solid var(--line); margin:16px 0}
 <div id="toast-root"></div>
 <div id="print-area"></div>
 
-<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"autoBackup":false,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.2.0","version":1}</script>
+<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"autoBackup":false,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.0","version":1}</script>
 <script>
 "use strict";
 /* ================================================================
@@ -382,13 +382,62 @@ function nowTime(){ const d=new Date(); return String(d.getHours()).padStart(2,"
 function toast(msg, kind){ const t=document.createElement("div"); t.className="toast "+(kind||""); t.textContent=msg; document.getElementById("toast-root").appendChild(t); setTimeout(()=>t.remove(), 3200); }
 
 /* ---------------- product categories (plan ke mutabiq) ---------------- */
-const PRODUCT_CATEGORIES=["Fertilizer","Pesticide","Seed","Micronutrient","Agricultural Chemical","Farm Supply","Animal Feed"];
+const PRODUCT_CATEGORIES=["Fertilizer","Pesticide","Weedicide","Seed","Micronutrient","Agricultural Chemical","Farm Supply","Animal Feed"];
 function catOptions(cur){
-  const all=[...PRODUCT_CATEGORIES];
+  const all=catAll();
   (DB.products||[]).forEach(p=>{ const c=(p.category||"").trim(); if(c&&all.indexOf(c)<0) all.push(c); });
   if(cur&&all.indexOf(cur)<0) all.push(cur);
   if(all.indexOf("General")<0) all.push("General");
   return all.map(c=>'<option value="'+esc(c)+'"'+(c===cur?' selected':'')+'>'+esc(c)+"</option>").join("");
+}
+/* ---- Product categories: standard + user custom (DB.settings.customCategories) ----
+   Custom categories Settings → Product Categories se add/delete hoti hain (Admin only).
+   Standard categories delete nahi hoti, aur jis category mein koi product ho
+   (stock wala ya baghair stock) wo bhi delete nahi hogi — pehle products hatane honge. */
+function catAll(){
+  const all=[...PRODUCT_CATEGORIES];
+  (DB.settings.customCategories||[]).forEach(c=>{ const t=(c||"").trim(); if(t&&all.indexOf(t)<0) all.push(t); });
+  return all;
+}
+function catProductCount(name){ return (DB.products||[]).filter(p=>(p.category||"")===name).length; }
+function catAdd(name){
+  if(!isAdmin()){ toast("Sirf Admin categories add kar sakta hai.", "err"); return false; }
+  const t=(name||"").trim();
+  if(!t){ toast("Category ka naam likhein.", "err"); return false; }
+  if(t.toLowerCase()==="general"||t.toLowerCase()==="all"){ toast("Ye naam istemal nahi ho sakta.", "err"); return false; }
+  if(catAll().some(c=>c.toLowerCase()===t.toLowerCase())){ toast("Ye category pehle se maujood hai.", "err"); return false; }
+  if(!Array.isArray(DB.settings.customCategories)) DB.settings.customCategories=[];
+  DB.settings.customCategories.push(t);
+  saveDB(); render();
+  toast("Category add ho gayi: "+t, "ok");
+  return true;
+}
+function catAddFromInput(){ const el=document.getElementById("cat-new-name"); if(el && catAdd(el.value)) el.value=""; }
+function catDel(name){
+  if(!isAdmin()){ toast("Sirf Admin categories delete kar sakta hai.", "err"); return false; }
+  if(PRODUCT_CATEGORIES.indexOf(name)>=0){ toast("Standard category delete nahi ho sakti.", "err"); return false; }
+  const n=catProductCount(name);
+  if(n>0){ toast("Ye category delete nahi ho sakti — is mein "+n+" product(s) hain. Pehle un ki category badlein ya products delete karein.", "err"); return false; }
+  if(!confirm("Category delete karein: "+name+"?")) return false;
+  DB.settings.customCategories=(DB.settings.customCategories||[]).filter(c=>c!==name);
+  saveDB(); render();
+  toast("Category delete ho gayi: "+name, "ok");
+  return true;
+}
+function cat_settingsHtml(){
+  try{ if(typeof isAdmin==="function" && !isAdmin()) return ""; }catch(e){ return ""; }
+  const customs=DB.settings.customCategories||[];
+  const stdBadges=PRODUCT_CATEGORIES.map(c=>'<span class="badge b-blue">'+esc(c)+'</span>').join(" ");
+  const rows=customs.length? customs.map(c=>{
+    const n=catProductCount(c);
+    return '<div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--border)"><span><b>'+esc(c)+'</b> <span class="small muted">('+n+' product'+(n===1?"":"s")+')</span></span>'+
+      (n>0? '<span class="small muted">delete nahi ho sakti</span>' : '<button class="btn btn-red btn-sm" onclick="catDel(decodeURIComponent(\''+encodeURIComponent(c)+'\'))">Delete</button>')+'</div>';
+  }).join("") : '<p class="small muted">Koi custom category nahi hai.</p>';
+  return '<div class="card" id="cat-settings-card"><h3>🏷️ Product Categories</h3>'+
+    '<p class="small mb">Apni categories add karein — ye product form aur Inventory filter mein nazar aayengi. Standard categories delete nahi hoti, aur jis category mein koi product ho wo bhi delete nahi hogi.</p>'+
+    '<div class="mb"><label>Standard categories</label><div>'+stdBadges+'</div></div>'+
+    '<div class="mb"><label>Apni categories</label>'+rows+'</div>'+
+    '<div style="display:flex;gap:8px"><input id="cat-new-name" placeholder="Nayi category ka naam..." style="flex:1"><button class="btn btn-green" onclick="catAddFromInput()">＋ Add Category</button></div></div>';
 }
 
 /* ---------------- database ---------------- */
@@ -405,12 +454,14 @@ function seedDB(){
       driveClientId:"", driveLinked:false, driveEmail:"", driveDaily:false, lastDriveAt:null,
       theme:{preset:"default", primary:"#0e5c3f", accent:"#a86a12"}, driveFolderPath:"",
       sheetUrl:"", sheetSync:false, lastSheetAt:null,
+      syncMode:"central", centralSeq:0,
       dealerLicence:"", logo:"", setupDone:false, billLang:"en", shopNameUrdu:"",
-      warehouse:{expiryWarnDays:30}, license:null
+      warehouse:{expiryWarnDays:30}, license:null, customCategories:[]
     },
     products: SEED_PRODUCTS.map(p=>JSON.parse(JSON.stringify(p))), // deep copy — the shared array leaked products across wipe/reset (integration fix, 18 Nov 2026)
     customers: [], sales: [], purchases: [],
     payments: [], parked: [], holds: [], tempLedger: [], logs: [], suppliers: [],
+    deleted: [], // tombstones — seed me hona zaroori hai warna wipe/reset se deletes sync se wapis aa jate hain
     warehouses: [
       {id:"wh-shop", name:"Shop", type:"shop", address:"", active:true, ts:Date.now()},
       {id:"wh-godown", name:"Godown", type:"godown", address:"", active:true, ts:Date.now()}
@@ -465,7 +516,7 @@ function mergeLoadDB(emb, ls){
   const tombMap={};
   (emb.deleted||[]).concat(ls.deleted||[]).forEach(d=>{ if(d&&d.id) tombMap[d.id]=Math.max(tombMap[d.id]||0, Number(d.ts||0)); });
   out.deleted=Object.keys(tombMap).map(id=>({id:id, ts:tombMap[id]}));
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
     out[k]=(out[k]||[]).filter(r=>{ if(!r||!r.id) return true; const t=tombMap[r.id]; return !(t && Number(r.ts||0)<=t); });
   });
   out.settings=ls.settings||emb.settings||{};
@@ -475,6 +526,11 @@ function mergeLoadDB(emb, ls){
 }
 function migrateDB(){
   ["holds","tempLedger","products","customers","sales","purchases","payments","parked","logs","suppliers","deleted","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{ if(!DB[k]) DB[k]=[]; });
+  // v1.3.0 central sync: purani install me sheetUrl set ho to custom rahe, warna central
+  if(DB.settings.syncMode===undefined) DB.settings.syncMode=DB.settings.sheetUrl?"custom":"central";
+  if(DB.settings.centralSeq===undefined) DB.settings.centralSeq=0;
+  // v1.3.0 custom categories: purani install mein field nahi hota
+  if(!Array.isArray(DB.settings.customCategories)) DB.settings.customCategories=[];
   // WS3: purani install (PIN login) se upgrade — adminPin se pehla admin user
   // banao (password = purana Admin PIN), phir PIN keys hata do.
   if(DB.settings.setupDone && (!DB.users || !DB.users.length) && DB.settings.adminPin){
@@ -489,7 +545,7 @@ function migrateDB(){
   syncSuppliers();
   // seed products: khaali rakhein — user apna backup restore karega
   // category normalize (plan ke standard naam)
-  const catFix={"Pesticides":"Pesticide","Fertilizers":"Fertilizer","Seeds":"Seed"};
+  const catFix={"Pesticides":"Pesticide","Weedicides":"Weedicide","Fertilizers":"Fertilizer","Seeds":"Seed"};
   DB.products.forEach(p=>{
     if(p.category&&catFix[p.category]) p.category=catFix[p.category];
     if(p.active===undefined) p.active=true;
@@ -507,9 +563,10 @@ function migrateDB(){
   DB.products.forEach(p=>{ (p.batches||[]).forEach(b=>{ if(b.origQty===undefined) b.origQty=Number(b.qty)||0; if(b.expiry===undefined) b.expiry=""; if(b.warehouseId===undefined) b.warehouseId="wh-shop"; }); });
   // purane holds (jin ka stock hold-time pe kat chuka): naye reservation model se bahar rakhein
   DB.holds.forEach(h=>{ if(h.status==="active" && h.stockDeducted===undefined) h.stockDeducted=true; });
-  // purchases: per-item received qty
+  // purchases: per-item received qty + advance method default (purani purchases cash mani jati hain)
   DB.purchases.forEach(o=>{
     if(!o.status) o.status="ordered";
+    if(!o.advMethod) o.advMethod="cash";
     (o.items||[]).forEach(it=>{ if(it.recQty===undefined) it.recQty=(o.status==="received"?(Number(it.qty)||0):0); });
   });
   // customer field defaults
@@ -566,26 +623,6 @@ function saveDB(){
   try{ DB.savedAt=Date.now(); syncSuppliers(); localStorage.setItem(LS_KEY, JSON.stringify(DB)); }
   catch(e){ toast("Storage full or blocked — take a backup now!", "err"); }
   scheduleSheetPush();
-}
-/* File me data save: poori app (data ke saath) download ho jati hai.
-   Isi nayi file ko kholein — data is me mehfooz rahega, band karne par bhi.
-   Phone par bhi yehi file bhej kar kholein to data wahan nazar aayega. */
-function saveToFile(){
-  try{
-    saveDB();
-    const json=JSON.stringify(DB).replace(/</g,"\\u003c");
-    document.getElementById("embedded-db").textContent=json;
-    const html="<!DOCTYPE html>\n"+document.documentElement.outerHTML;
-    const blob=new Blob([html],{type:"text/html"});
-    const a=document.createElement("a");
-    a.href=URL.createObjectURL(blob);
-    a.download="agri-mall-pos.html";
-    document.body.appendChild(a); a.click();
-    setTimeout(()=>{ try{URL.revokeObjectURL(a.href);}catch(e){} a.remove(); },4000);
-    updateDataStamp();
-    log("App saved to file","");
-    toast("File save ho gayi. Aage se isi nayi file ko khola karein.", "ok");
-  }catch(e){ toast("Save failed: "+e.message, "err"); }
 }
 function updateDataStamp(){
   const el=document.getElementById("data-stamp");
@@ -676,8 +713,9 @@ function openRestore(input){
       if(obj.version>APP_VER){ toast("Ye backup naye version (v"+obj.version+") ka hai — pehle app update karein.", "err"); return; }
       if(!confirm("Restore karne se maujooda data REPLACE ho jayega. Pehle maujooda data ka safety backup download ho jayega. Continue?")) return;
       backupNow(true); // safety copy of current data
-      DB = obj.data; saveDB();
+      DB = obj.data;
       log("Data restored from backup", f.name);
+      saveDB();
       toast("Backup restore ho gaya.", "ok");
       applySettings(); go("dashboard");
     }catch(e){ toast("Restore failed: file kharab hai.", "err"); }
@@ -692,18 +730,27 @@ function maybeAutoBackup(){
 /* ---------------- Google Sheet Sync (FREE, koi Client ID nahi) ---------------- */
 let sheetPushTimer=null, sheetBusy=false, sheetBusySince=0, sheetPushPending=false;
 function sheetCfg(){
-  let url="", on=false;
-  try{
-    const inp=document.getElementById("s-sheeturl");
-    if(inp){ url=(inp.value||"").trim(); on=document.getElementById("s-sheetsync").checked; }
-    else { url=(DB.settings.sheetUrl||"").trim(); on=!!DB.settings.sheetSync; }
-  }catch(e){}
-  return {url:url, on:on};
+  /* Sirf SAVED settings parhte hain (DB.settings) — Settings page ke live DOM
+     inputs kabhi nahi. Pehle DOM parhne se unsaved/adhuri values sync me
+     istemal ho jati thin (e.g. ghalat mode ya khaali URL). */
+  const s=(typeof DB!=="undefined"&&DB.settings)||{};
+  const mode=s.syncMode||"central";
+  if(mode==="central") return {mode:"central", url:LICENSE_ENDPOINT, on:!!s.sheetSync};
+  return {mode:"custom", url:(s.sheetUrl||"").trim(), on:!!s.sheetSync};
 }
 function sheetSetStatus(t){ try{ const el=document.getElementById("sheet-status"); if(el) el.textContent=t; }catch(e){} }
 function sheetStatusText(){ const t=DB.settings.lastSheetAt; return t?("Aakhri sync: "+fmtDateTime(t)):"Abhi sync nahi hua"; }
 function sheetCall(action, payload){
   const c=sheetCfg();
+  if(c.mode==="central"){
+    const lic=(typeof License!=="undefined"&&License.stored)?License.stored():null;
+    if(!lic||!lic.key) return Promise.reject(new Error("Central sync ke liye pehle license activate karein."));
+    const act=action==="push"?"syncPush":action==="pull"?"syncPull":action;
+    const body=Object.assign({key:lic.key, machineId:License.machineId()}, payload||{});
+    return License.callApi(act, body, 50000).catch(e=>{
+      throw new Error("Central sync se rabta nahi ho saka — internet check karein. ("+e.message+")");
+    });
+  }
   if(!c.url) return Promise.reject(new Error("Pehle Sheet Web App URL dalein (Settings me)."));
   const body=Object.assign({action:action}, payload||{});
   const ctl=(typeof AbortController!=="undefined")?new AbortController():null;
@@ -713,13 +760,18 @@ function sheetCall(action, payload){
     .catch(e=>{ if(timer) clearTimeout(timer); throw new Error("Sheet se rabta nahi ho saka — internet aur URL check karein. ("+e.message+")"); });
 }
 function sheetTest(){
+  if(sheetCfg().mode==="central"){ sheetSetStatus("Central sync — Test ki zaroorat nahi, Sync Now dabayein."); toast("Central sync me Test ki zaroorat nahi — 'Abhi Sync Karein' dabayein.","ok"); return; }
   sheetSetStatus("testing...");
   sheetCall("ping").then(j=>{
     const ok=j&&j.ok; sheetSetStatus(ok?"Connected":"Failed");
     toast(ok?"Sheet connected! Ab sync chalayein.":"Sheet jawab nahi de rahi.", ok?"ok":"err");
   }).catch(e=>{ sheetSetStatus("Failed"); toast(e.message,"err"); });
 }
-function sheetPush(auto){
+function centralBaseSeq(){
+  const s=Number(DB.settings.centralSeq||0);
+  return s>0?s:null;
+}
+function sheetPush(auto, _retried){
   const c=sheetCfg(); if(!c.url) return Promise.resolve(false);
   if(sheetBusy){
     if(Date.now()-sheetBusySince>60000){ sheetBusy=false; }
@@ -727,15 +779,23 @@ function sheetPush(auto){
   }
   sheetBusy=true; sheetBusySince=Date.now(); if(!auto) sheetSetStatus("uploading...");
   const payload={savedAt:DB.savedAt||Date.now(), db:DB};
+  if(c.mode==="central") payload.baseSeq=centralBaseSeq();
   return sheetCall("push",payload).then(j=>{
-    sheetBusy=false;
     if(j&&j.ok){
+      sheetBusy=false;
+      if(j.seq!==undefined) DB.settings.centralSeq=j.seq;
       DB.settings.lastSheetAt=Date.now();
       try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }catch(e){}
       sheetSetStatus("Synced "+fmtDateTime(DB.settings.lastSheetAt));
       return true;
     }
-    throw new Error((j&&j.error)||"push failed");
+    if(c.mode==="central"&&j&&j.error==="stale"&&!_retried){
+      sheetBusy=false;
+      return sheetPull(true,true).then(function(){ return sheetPush(auto,true); });
+    }
+    sheetBusy=false;
+    const msg=(j&&j.error)||"push failed";
+    throw new Error(msg==="stale"?"Server par naya data hai — Sync dobara dabayein.":msg);
   }).catch(e=>{ sheetBusy=false; sheetSetStatus(e.message); return false; });
 }
 
@@ -755,7 +815,7 @@ function applyTombstones(){
   if(!DB.deleted) DB.deleted=[];
   const tombMap={};
   DB.deleted.forEach(d=>{ if(d&&d.id) tombMap[d.id]=Math.max(tombMap[d.id]||0, Number(d.ts||0)); });
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
     if(!DB[k]) return;
     DB[k]=DB[k].filter(r=>{ if(!r||!r.id) return true; const t=tombMap[r.id]; return !(t && Number(r.ts||0)<=t); });
   });
@@ -779,11 +839,25 @@ function mergeSheetDB(remote, remoteSavedAt){
   DB.products=Object.values(pm);
   // NOTE: products me ts-newest wins — jis copy me nayi tabdeeli (naya batch/stock) hai wo jeet-ti hai,
   // taake sync ke dauran kisi device ki purani copy naya stock na mitaye. Stock/cost ka dobara hisaab nahi.
+  /* Settings merge (conservative): custom categories dono taraf se union;
+     theme/shop pehchan remote se sirf tab jab local khaali/default ho.
+     License/sync settings (license, syncMode, centralSeq, sheetUrl, sheetSync)
+     kabhi merge nahi hoti — wo har device ki apni hoti hain. */
+  try{
+    const rs=remote&&remote.settings;
+    if(rs){
+      const merged=(DB.settings.customCategories||[]).slice();
+      (rs.customCategories||[]).forEach(c=>{ const t=(c||"").trim(); if(t&&merged.indexOf(t)<0) merged.push(t); });
+      DB.settings.customCategories=merged;
+      if((!DB.settings.theme||DB.settings.theme.preset==="default")&&rs.theme&&rs.theme.preset&&rs.theme.preset!=="default") DB.settings.theme=rs.theme;
+      ["shopName","shopNameUrdu","phones","address"].forEach(k=>{ if(!(DB.settings[k]||"").trim()&&(rs[k]||"").trim()) DB.settings[k]=rs[k]; });
+    }
+  }catch(e){}
   // Tombstones: delete hui entries dobara zinda nahi hongi (dono taraf ke tombstones milao, phir hatao).
   const tombMap={};
   (local.deleted||[]).concat(remote.deleted||[]).forEach(d=>{ if(d&&d.id) tombMap[d.id]=Math.max(tombMap[d.id]||0, Number(d.ts||0)); });
   DB.deleted=Object.keys(tombMap).map(id=>({id:id, ts:tombMap[id]}));
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
     DB[k]=(DB[k]||[]).filter(r=>{ if(!r||!r.id) return true; const t=tombMap[r.id]; return !(t && Number(r.ts||0)<=t); });
   });
   DB.savedAt=remoteSavedAt;
@@ -831,8 +905,27 @@ function sheetPull(auto, quiet){
   const c=sheetCfg(); if(!c.url) return Promise.resolve(false);
   if(!auto) sheetSetStatus("downloading...");
   return sheetCall("pull").then(j=>{
+    /* CENTRAL: seq badla hai to merge karo — savedAt gate nahi. loadDB har boot par
+       saveDB() se savedAt=now kar deta hai, is liye savedAt gate doosre device ka
+       data rok deta tha jabke seq phir bhi aage badh jata tha — phir stale-retry
+       push server copy ko apni (adhoori) copy se overwrite kar deta tha.
+       mergeSheetDB id-union hai, is liye purana snapshot merge karna bhi safe hai.
+       centralSeq SIRF merge ke baad aage badhta hai. CUSTOM mode me seq nahi
+       hota — wahan neeche wala savedAt gate waisa hi rahega. */
+    if(c.mode==="central"&&j&&j.ok&&j.db&&j.seq!==undefined&&DB.settings.centralSeq!==j.seq){
+      mergeSheetDB(j.db, Number(j.savedAt||0)); dedupeInvoiceNos(); dedupeReceiptNos();
+      setupPrefillFromRemote(j.db);
+      DB.settings.centralSeq=j.seq;
+      try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }catch(e){}
+      if(quiet){ applySettings(); buildNav(); render(); }
+      else { saveDB(); applySettings(); buildNav(); go("dashboard"); }
+      sheetSetStatus("Sheet se load "+fmtDateTime(Date.now()));
+      if(!quiet) toast("Sheet se latest data load ho gaya.","ok");
+      return true;
+    }
     if(j&&j.ok&&j.db&&Number(j.savedAt||0)>Number(DB.savedAt||0)){
       mergeSheetDB(j.db, Number(j.savedAt||0)); dedupeInvoiceNos(); dedupeReceiptNos();
+      setupPrefillFromRemote(j.db);
       if(quiet){ applySettings(); buildNav(); render(); }
       else { saveDB(); applySettings(); buildNav(); go("dashboard"); }
       sheetSetStatus("Sheet se load "+fmtDateTime(Date.now()));
@@ -842,6 +935,24 @@ function sheetPull(auto, quiet){
     if(!auto) toast("Aap ka data pehle se latest hai.","");
     return false;
   }).catch(e=>{ sheetSetStatus(e.message); if(!auto) toast(e.message,"err"); return false; });
+}
+/* Second device: setup mukammal na ho aur server copy me dukaan ki pehchan ho
+   to sirf identity fields copy karo (license/sync settings kabhi nahi) aur
+   setup screen khuli ho to us ke inputs bhar do. */
+function setupPrefillFromRemote(remote){
+  try{
+    if(DB.settings.setupDone) return;
+    const rs=remote&&remote.settings;
+    if(!rs||!rs.shopName) return;
+    ["shopName","address","phones","invoicePrefix"].forEach(function(k){
+      if(rs[k]!==undefined&&rs[k]!=="") DB.settings[k]=rs[k];
+    });
+    const fill=function(id,val){ const el=document.getElementById(id); if(el&&val) el.value=val; };
+    fill("su-name",DB.settings.shopName);
+    fill("su-phones",DB.settings.phones);
+    fill("su-addr",DB.settings.address);
+    fill("su-prefix",DB.settings.invoicePrefix);
+  }catch(e){}
 }
 function sheetSyncNow(){
   try{
@@ -860,7 +971,11 @@ function scheduleSheetPush(){
     const c=sheetCfg(); if(!c.url||!c.on) return;
     if(sheetBusy){ sheetPushPending=true; return; }
     clearTimeout(sheetPushTimer);
-    sheetPushTimer=setTimeout(()=>{ sheetPush(true).then(()=>{ if(sheetPushPending){ sheetPushPending=false; scheduleSheetPush(); } }); },2000);
+    sheetPushTimer=setTimeout(()=>{
+      const doPush=()=>sheetPush(true).then(()=>{ if(sheetPushPending){ sheetPushPending=false; scheduleSheetPush(); } });
+      if(sheetCfg().mode==="central"){ sheetPull(true,true).then(doPush); }
+      else { doPush(); }
+    },2000);
   }catch(e){}
 }
 function sheetGuide(){
@@ -876,6 +991,12 @@ function sheetGuide(){
   '</ol><p class="small"><b>100% free</b> hai — Google is par koi charge nahi karta, Client ID ki zaroorat nahi. URL ko password ki tarah sambhal kar rakhein.</p>',
   '<button class="btn btn-green" onclick="closeModal()">Samajh gaya</button>');
 }
+function syncModeChanged(){
+  const m=(document.getElementById("s-syncmode")||{value:"central"}).value;
+  const a=document.getElementById("sync-central-sec"), b=document.getElementById("sync-custom-sec");
+  if(a) a.classList.toggle("hidden", m!=="central");
+  if(b) b.classList.toggle("hidden", m!=="custom");
+}
 
 /* ---------------- auth ---------------- */
 let session = null, hideAmounts = false;
@@ -885,6 +1006,7 @@ function doLogin(){
   const user = Users.findByUsername(username);
   if(!user || !user.active || !Users.verify(password, user)){
     log("Login failed", username||"(khaali)");
+    saveDB(); // warna failed-login log kabhi persist nahi hota
     toast("Ghalat username ya password.", "err");
     const lp=document.getElementById("login-pass"); if(lp){ lp.value=""; lp.focus(); }
     return;
@@ -892,7 +1014,9 @@ function doLogin(){
   session = {userId:user.id, username:user.username, name:user.name, role:user.role,
              permissions: (user.role==="admin"? Users.allPerms() : (user.permissions||Users.defaultStaffPerms())),
              at: Date.now()};
-  try{ sessionStorage.setItem("pos_user", JSON.stringify(session)); }catch(e){}
+  /* Session kahin save nahi hoti — har boot par dobara login hoga (22 Nov 2026).
+     Pehle sessionStorage mein save hoti thi, lekin desktop WebView usay restart
+     ke baad bhi zinda rakhta tha, is liye app khud hi (kabhi ghalat role se) khul jata tha. */
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("app").classList.remove("hidden");
   document.getElementById("side-user").textContent = "Logged in: " + session.name + " (" + (session.role==="admin"?"Admin":"Staff") + ")";
@@ -910,7 +1034,6 @@ function logout(){
   try{ Users.recordLogout(); }catch(e){}
   document.body.classList.remove("staff");
   saveDB(); session = null;
-  try{ sessionStorage.removeItem("pos_user"); }catch(e){}
   document.getElementById("app").classList.add("hidden");
   document.getElementById("login-screen").classList.remove("hidden");
   const lu=document.getElementById("login-user"); if(lu) lu.value="";
@@ -994,7 +1117,7 @@ function render(){
              logs:vLogs, settings:vSettings, holds:vHolds, templedger:vTempLedger, recheck:ctr_vRecheck, promises:ctr_vPromises, accounting:ac_vAccounting,
              users:usr_vUsers, loginhistory:usr_vLoginHistory, sysinfo:usr_vSysInfo, datecheck:usr_vDateCheck,
              registers:ux_vRegisters, guide:ux_vGuide};
-  const fn = (currentView==="accounts" && viewParam) ? vAccountLedger : (V[currentView] || vDashboard);
+  const fn = (currentView==="accounts" && viewParam) ? vAccountLedger : (currentView==="suppliers" && viewParam) ? vSupplierLedger : (V[currentView] || vDashboard);
   const _qa = MAIN_VIEWS.includes(currentView) ? qaBar() : "";
   document.getElementById("view-body").innerHTML = _qa + fn();
   const b = BIND[currentView]; if(b) b();
@@ -1026,7 +1149,7 @@ function cashInHand(){
   let c = Number(DB.settings.openingCash)||0;
   DB.sales.forEach(s=>{ c += Number(s.cashPaid)||0; });
   DB.payments.forEach(p=>{ if(p.method!=="cash"||p.status==="pending") return; c += p.type==="in" ? Number(p.amount)||0 : -(Number(p.amount)||0); });
-  DB.purchases.forEach(p=>{ c -= Number(p.advance)||0; });
+  DB.purchases.forEach(p=>{ if((p.advMethod||"cash")==="cash") c -= Number(p.advance)||0; });
   (DB.journals||[]).forEach(j=>{ if(j.toAccountId==="CASH") c += Number(j.amount)||0; if(j.fromAccountId==="CASH") c -= Number(j.amount)||0; });
   return Math.round(c);
 }
@@ -1039,7 +1162,7 @@ function custById(id){ return DB.customers.find(c=>c.id===id); }
 /* account naam par click -> uska ledger khul jaye */
 function accLink(id, name){
   if(!id) return esc(name||"\u2014");
-  if(typeof supById==="function" && supById(id)) return '<a class="acclink" href="#" onclick="supplierLedger(\''+id+'\');return false;">'+esc(name||"\u2014")+'</a>';
+  if(typeof supById==="function" && supById(id)) return '<a class="acclink" href="#" onclick="go(\'suppliers\',\''+id+'\');return false;">'+esc(name||"\u2014")+'</a>';
   return '<a class="acclink" href="#" onclick="go(\'accounts\',\''+id+'\');return false;">'+esc(name||"\u2014")+'</a>';
 }
 function custBalance(c){
@@ -1064,7 +1187,7 @@ function supPayments(s){
 function supBalance(s){   // +ve = shop owes supplier, -ve = supplier owes shop (advance)
   let b = Number(s.opening)||0; if(s.openingDir==="advance") b = -b;
   DB.purchases.forEach(o=>{ if((o.supplier||"").toLowerCase()===(s.name||"").toLowerCase()) b += (Number(o.total)||0)-(Number(o.advance)||0); });
-  supPayments(s).forEach(p=>{ b -= (Number(p.amount)||0); });
+  supPayments(s).forEach(p=>{ b += p.type==="in" ? (Number(p.amount)||0) : -(Number(p.amount)||0); });
   (DB.journals||[]).forEach(j=>{ if(j.fromAccountId===s.id) b -= (Number(j.amount)||0); if(j.toAccountId===s.id) b += (Number(j.amount)||0); });
   return Math.round(b);
 }
@@ -1076,7 +1199,7 @@ function supKhataEntries(s){
     const det=(o.items||[]).map(it=>esc(it.name)+" ("+fmtNum(it.qty)+" "+esc(it.unit||"")+")").join(", ");
     es.push({id:o.id, kind:"purchase", ts:o.ts, date:o.date, d:"Purchase"+(o.no?" "+o.no:""), dh:det, debit:Number(o.total)||0, credit:Number(o.advance)||0});
   });
-  supPayments(s).forEach(p=>es.push({id:p.id, kind:"payment", ts:p.ts, date:p.date, d:(p.type==="out"?"Payment paid (adaigi)":"Payment return (wapsi)")+(p.no?" • "+p.no:"")+(p.purpose?" — "+p.purpose:""), debit:0, credit:Number(p.amount)||0}));
+  supPayments(s).forEach(p=>es.push({id:p.id, kind:"payment", ts:p.ts, date:p.date, d:(p.type==="in"?"Payment return (wapsi)":"Payment paid (adaigi)")+(p.no?" • "+p.no:"")+(p.purpose?" — "+p.purpose:""), debit:p.type==="in"?Number(p.amount)||0:0, credit:p.type!=="in"?Number(p.amount)||0:0}));
   (DB.journals||[]).filter(j=>j.fromAccountId===s.id||j.toAccountId===s.id).forEach(j=>es.push({ts:j.ts, date:j.date, d:"Journal transfer"+(j.note?" — "+j.note:"")+(j.fromAccountId===s.id?" (to "+ac_partyName(j.toAccountId)+")":" (from "+ac_partyName(j.fromAccountId)+")"), debit:j.toAccountId===s.id?j.amount:0, credit:j.fromAccountId===s.id?j.amount:0}));
   es.sort((a,b)=>a.ts-b.ts);
   return es;
@@ -1211,6 +1334,20 @@ function waPhone(p){
   if(d.length===10 && d.charAt(0)==="3") return "92"+d;
   return d;
 }
+/* Bahar ka link (https/tel/mailto) OS ke default app mein kholein.
+   Tauri webview mein window.open aur tel: links kuch nahi karte — is liye
+   opener plugin use hota hai (ux_tauriInvoke dono Tauri globals check karta
+   hai; Tauri v2 mein sirf __TAURI_INTERNALS__ hota hai). Browser mein normal
+   window.open fallback hai. */
+function openExternal(url){
+  try{
+    if(typeof ux_tauriInvoke==="function" && (window.__TAURI__||window.__TAURI_INTERNALS__)){
+      ux_tauriInvoke("plugin:opener|open_url", {url:url}).catch(function(){ window.open(url, "_blank"); });
+      return;
+    }
+  }catch(e){}
+  window.open(url, "_blank");
+}
 function waOpen(phone, text){
   const n=waPhone(phone);
   if(!n){ toast("Is ka phone number nahi hai — pehle number save karein.", "err"); return; }
@@ -1255,6 +1392,49 @@ function waReminder(id){
   t+=(sh.shopName||"Agri Mall POS")+" ki taraf se arz hai ke aap ke khate me *Rs "+b.toLocaleString()+"* udhaar baqi hai.";
   t+="\nMeherbani farma kar adaigi kar dein. Shukriya.\n\u2014 "+(sh.shopName||"")+" ("+(sh.phones||"")+")";
   waOpen(c.phone||"", t);
+}
+/* Poora khata (ledger) WhatsApp par bhejne ke liye text banayein — customer aur
+   supplier dono ke liye ek hi format. Entries 40 se zyada hon to sirf aakhri 40
+   dikhayein (link lambi na ho jaye); running balance phir bhi poora hota hai
+   kyun ke chhupi hui entries ka balance pehle jama kar liya jata hai. */
+function waLedgerText(partyName, entries, balance, balWord){
+  const sh=DB.settings;
+  let t="*"+(sh.shopName||"Agri Mall POS")+"*\n";
+  t+="Khata Statement \u2014 "+partyName+"\n";
+  t+="Date: "+fmtDate(todayStr())+"\n";
+  t+="\u2014 \u2014 \u2014 \u2014 \u2014\n";
+  const es=(entries||[]).filter(e=>(Number(e.debit)||0)!==0||(Number(e.credit)||0)!==0);
+  const shown=es.length>40?es.slice(es.length-40):es;
+  let bal=0;
+  if(es.length>40){
+    es.slice(0,es.length-40).forEach(e=>{ bal+=(Number(e.debit)||0)-(Number(e.credit)||0); });
+    t+="(Purani "+(es.length-40)+" entries nahi dikhayi gayi — un ka balance Rs "+Math.round(bal).toLocaleString()+" hai)\n";
+  }
+  shown.forEach(e=>{
+    bal+=(Number(e.debit)||0)-(Number(e.credit)||0);
+    const d=Number(e.debit)||0, cr=Number(e.credit)||0;
+    let amt="";
+    if(d && cr) amt="Debit Rs "+Math.round(d).toLocaleString()+", Credit Rs "+Math.round(cr).toLocaleString();
+    else if(d) amt="Debit Rs "+Math.round(d).toLocaleString();
+    else amt="Credit Rs "+Math.round(cr).toLocaleString();
+    t+=(e.date?fmtDate(e.date):"\u2014")+" \u2014 "+e.d+" \u2014 "+amt+" \u2014 Bal Rs "+Math.round(bal).toLocaleString()+"\n";
+    if(e.dh){ const det=String(e.dh).replace(/<[^>]*>/g,"").trim(); if(det) t+="   ("+det.slice(0,120)+(det.length>120?"\u2026":"")+")\n"; }
+  });
+  t+="\u2014 \u2014 \u2014 \u2014 \u2014\n";
+  const b=Math.round(balance);
+  t+="*Balance: Rs "+Math.abs(b).toLocaleString()+" "+(b>0?balWord:b<0?"advance":"clear")+"*\n";
+  t+="\nShukriya!\n"+(sh.shopName||"")+"\n"+(sh.phones||"");
+  return t;
+}
+function waCustLedger(id){
+  const c=custById(id); if(!c) return;
+  if(!c.phone){ toast("Is customer ka mobile number nahi hai.", "err"); return; }
+  waOpen(c.phone, waLedgerText(c.name, khataEntries(c), custBalance(c), "udhaar baqi"));
+}
+function waSupLedger(id){
+  const s=supById(id); if(!s) return;
+  if(!s.phone){ toast("Is supplier ka mobile number nahi hai.", "err"); return; }
+  waOpen(s.phone, waLedgerText(s.name, supKhataEntries(s), supBalance(s), "dena hai"));
 }
 function waSupplierOrder(supId){
   const s=supById(supId); if(!s) return;
@@ -1485,7 +1665,7 @@ function dashDetail(type){
 }
 function vDashboard(){
   const ts = todaySales();
-  const cashSale = ts.filter(s=>s.method!=="credit").reduce((a,s)=>a+Number(s.total),0);
+  const cashSale = ts.filter(s=>s.method!=="credit").reduce((a,s)=>a+(s.method==="split"?(Number(s.cashPaid)||0):Number(s.total)),0);
   const ledgerSale = ts.filter(s=>s.method==="credit").reduce((a,s)=>a+Number(s.total),0);
   const inStock = DB.products.filter(p=>(Number(p.stock)||0)>0).length;
   const units = DB.products.reduce((a,p)=>a+(Number(p.stock)||0),0);
@@ -1498,6 +1678,10 @@ function vDashboard(){
     bars += '<div class="bar-col"><div class="v">'+(hideAmounts?"":fmtNum(tot))+'</div><div class="bar" style="height:'+(tot>0?Math.max(6, Math.min(100, tot/2000)):4)+'px;'+(tot===0?"background:#d5dce5":"")+'"></div><div class="d">'+["Sun","Mon","Tue","Wed","Thu","Fri","Sat"][d.getDay()]+"</div></div>";
   }
   const recent = DB.sales.slice().sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.no||"").localeCompare(a.no||""))).slice(0,8);
+  /* "Recent Sales Today" card sirf aaj ki sales dikhata hai. Sort date-descending
+     hai, is liye slice ke baad filter karna pehle filter karne jaisa hi hai
+     (aaj ki sales hamesha pehle aati hain). */
+  const recentToday = recent.filter(s=>s.date===todayStr());
   const low = DB.products.filter(p=>(Number(p.stock)||0) <= (Number(p.alertQty)||0));
   // profit: daily / weekly / monthly / overall
   const tStr=todayStr(), tMonth=tStr.slice(0,7);
@@ -1545,12 +1729,11 @@ function vDashboard(){
       tc.map((r,i)=>'<tr><td><b>'+(i+1)+'</b></td><td>'+esc(r.name)+'</td><td class="num">'+r.count+'</td><td class="num">'+maskAmt(fmt(Math.round(r.amt)))+'</td></tr>').join("")+'</table>'
     : '<div class="empty">No sales yet.</div>';})()}
   </div>
-  </div>
   <div class="row">
     <div class="card"><h3>\uD83D\uDCC8 Sales Overview (7 days)</h3><div class="bars">${bars}</div></div>
     <div class="card"><h3>\u23f0 Recent Sales Today</h3>
-      ${recent.length? '<table class="tbl"><tr><th>Invoice</th><th>Customer</th><th class="num">Amount</th><th></th></tr>'+
-        recent.map(s=>'<tr><td>'+esc(s.no)+'</td><td>'+(s.customerId?accLink(s.customerId, s.walkin?"Walk-in":s.customerName):esc(s.walkin?"Walk-in":s.customerName))+'</td><td class="num">'+maskAmt(fmt(s.total))+'</td><td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="printSale(\''+s.id+'\')">Print</button> <button class="btn btn-blue btn-sm" onclick="editSale(\''+s.id+'\')">Edit</button> <button class="btn btn-red btn-sm" onclick="delSale(\''+s.id+'\')">Delete</button></td></tr>').join("")+'</table>'
+      ${recentToday.length? '<table class="tbl"><tr><th>Invoice</th><th>Customer</th><th class="num">Amount</th><th></th></tr>'+
+        recentToday.map(s=>'<tr><td>'+esc(s.no)+'</td><td>'+(s.customerId?accLink(s.customerId, s.walkin?"Walk-in":s.customerName):esc(s.walkin?"Walk-in":s.customerName))+'</td><td class="num">'+maskAmt(fmt(s.total))+'</td><td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="printSale(\''+s.id+'\')">Print</button> <button class="btn btn-blue btn-sm" onclick="editSale(\''+s.id+'\')">Edit</button> <button class="btn btn-red btn-sm" onclick="delSale(\''+s.id+'\')">Delete</button></td></tr>').join("")+'</table>'
       : '<div class="empty"><div class="big">\uD83E\uDDFE</div>No sales recorded yet.<br><button class="btn btn-green btn-sm mt" onclick="go(\'newsale\')">New Sale</button></div>'}
     </div>
   </div>
@@ -1801,6 +1984,7 @@ function editSale(id){
 }
 
 function delSale(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin delete kar sakta hai.", "err"); return; }
   const i=DB.sales.findIndex(s=>s.id===id); if(i<0) return;
   const s=DB.sales[i];
@@ -1833,6 +2017,7 @@ function returnSale(id){
   '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-amber" onclick="doReturn(\''+s.id+'\')">Confirm Return</button>');
 }
 function doReturn(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   const s=DB.sales.find(x=>x.id===id); if(!s) return;
   const wasCash=(s.method==="cash");
   let retAmt=0, retCount=0;
@@ -1852,9 +2037,10 @@ function doReturn(id){
         addBatch(p, rq, Number(it.cost)||0, "return from sale "+s.no);
       }
       it.qty=Math.round((Number(it.qty)-rq)*100)/100;
+      /* retAmt isi guard ke andar: product delete ho to qty bhi nahi ghat-ti
+         aur raqam bhi nahi — total aur qty hamesha consistent rahein. */
+      retAmt+=Math.round(rq*Number(it.rate)); retCount++;
     }
-    const amt=Math.round(rq*Number(it.rate));
-    retAmt+=amt; retCount++;
   });
   if(retCount===0){ toast("Koi return qty nahi likhi.", "err"); return; }
   s.total=Math.max(0, Math.round(Number(s.total)-retAmt));
@@ -1864,9 +2050,10 @@ function doReturn(id){
   }
   s.due=Math.max(0, Math.round(Number(s.total)-Number(s.paid)));
   if(s.total===0){ s.method="returned"; s.due=0; }
-  if(wasCash){
-    DB.payments.unshift({id:uid("pay"), no:nextRcptNo(), date:todayStr(), ts:Date.now(), type:"out", amount:retAmt, method:"cash", status:"done", accountId:s.customerId||null, accountName:s.customerName||"Walk-in", ref:"", purpose:"Return refund - sale "+s.no, notes:"", by:session?session.role:""});
-  }
+  /* Cash return par koi out-payment NAHI banti: cashPaid/paid pehle hi retAmt se
+     kam ho chuke hain — payment banane se refund cashInHand me do dafa kat-ta
+     tha aur khata customer ka balance ghalat barh jata tha. Log entry audit
+     trail ke liye kaafi hai. */
   log("Product returned", s.no+" -"+fmt(retAmt));
   saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Return ho gaya: -"+fmt(retAmt), "ok");
 }
@@ -1896,7 +2083,7 @@ function vSales(){
 /* ---------------- inventory ---------------- */
 let invQ="", invCat="all", invLow=false, invOff=false, invPri="all";
 function vInventory(){
-  const cats=["all",...PRODUCT_CATEGORIES,...[...new Set(DB.products.map(p=>p.category||"General"))].filter(c=>PRODUCT_CATEGORIES.indexOf(c)<0&&c!=="General")];
+  const cats=["all",...catAll(),...[...new Set(DB.products.map(p=>p.category||"General"))].filter(c=>catAll().indexOf(c)<0&&c!=="General")];
   const list=DB.products.filter(p=>{
     const q=invQ.toLowerCase();
     const okQ=!q||(p.name+" "+(p.sku||"")+" "+(p.manufacturer||"")).toLowerCase().includes(q);
@@ -1915,7 +2102,7 @@ function vInventory(){
     <div class="stat green"><div class="lbl">Potential Profit</div><div class="val">${maskAmt(fmt(DB.products.reduce((a,p)=>a+(Number(p.stock)||0)*((Number(p.price)||0)-(Number(p.cost)||0)),0)))}</div><div class="sub">retail minus cost on stock</div></div>
   </div>
   <div class="card"><div class="toolbar">
-     ${isAdmin()?`<button class="btn btn-green" onclick="openProduct()">+ Add Product</button>`:""}<button class="btn btn-ghost" onclick="openProductImport()">⬆ Upload CSV</button><button class="btn btn-ghost" onclick="downloadInventoryCSV()">⬇ Download Inventory</button>
+     ${isAdmin()?`<button class="btn btn-green" onclick="openProduct()">+ Add Product</button><button class="btn btn-ghost" onclick="openProductImport()">⬆ Upload CSV</button>`:""}<button class="btn btn-ghost" onclick="downloadInventoryCSV()">⬇ Download Inventory</button>
     <input class="grow" id="inv-search" placeholder="Search product..." value="${esc(invQ)}" oninput="invSearch(this)" autocomplete="off">
     <button class="btn btn-sm ${invLow?'btn-amber':'btn-ghost'}" onclick="invLow=!invLow;render()">Low stock</button>
     <button class="btn btn-sm ${invOff?'btn-red':'btn-ghost'}" onclick="invOff=!invOff;render()">Sale OFF walay</button>
@@ -2015,6 +2202,7 @@ function delProduct(id){
 /* ---------------- bulk product import (CSV) ---------------- */
 let importRows=[];
 function openProductImport(){
+  if(!isAdmin()){ toast("Sirf Admin products import kar sakta hai.", "err"); return; }
   importRows=[];
   openModal("Upload Product List (CSV)",
   '<p class="mb small">Excel me list banayein, <b>CSV</b> me save karein, phir yahan upload karein. Sirf <b>name</b> column zaroori hai — baqi khaali chhor sakte hain. Pehle se maujood products (same name) skip ho jayengi.</p>'+
@@ -2070,7 +2258,7 @@ function importProductsFile(input){
       if(idx("name")<0){ toast("CSV me 'name' column nahi mili.", "err"); return; }
       const seen=new Set(DB.products.map(p=>(p.name||"").toLowerCase()));
       const seenSku=new Set(DB.products.map(p=>(p.sku||"").toLowerCase()).filter(Boolean));
-      const fix={"pesticides":"Pesticide","fertilizers":"Fertilizer","seeds":"Seed"};
+      const fix={"pesticides":"Pesticide","weedicides":"Weedicide","fertilizers":"Fertilizer","seeds":"Seed"};
       importRows=[]; let skipped=0;
       for(let i=1;i<rows.length;i++){
         const c=rows[i], val=n=>{ const j=idx(n); return j>=0?String(c[j]||"").trim():""; };
@@ -2082,7 +2270,7 @@ function importProductsFile(input){
         if(sku) seenSku.add(sku.toLowerCase());
         let cat=val("category");
         if(fix[cat.toLowerCase()]) cat=fix[cat.toLowerCase()];
-        const std=PRODUCT_CATEGORIES.find(x=>x.toLowerCase()===cat.toLowerCase());
+        const std=catAll().find(x=>x.toLowerCase()===cat.toLowerCase());
         const num=n=>{ const v=parseFloat(val(n)); return isNaN(v)?0:v; };
         const aq=val("alertqty");
         importRows.push({name:name, sku:sku||("SKU-"+Math.floor(100000+Math.random()*900000)),
@@ -2102,6 +2290,7 @@ function importProductsFile(input){
   r.readAsText(f);
 }
 function doImportProducts(){
+  if(!isAdmin()){ toast("Sirf Admin products import kar sakta hai.", "err"); return; }
   if(!importRows.length) return;
   const rep=document.getElementById("imp-replace");
   if(rep&&rep.checked){
@@ -2180,7 +2369,7 @@ function vSuppliers(){
     const rows=prods.map(p=>'<tr><td><a class="acclink" href="#" onclick="openProduct(\''+p.id+'\');return false;">'+esc(p.name)+'</a></td><td>'+esc(p.sku||"—")+'</td><td>'+esc(p.batchNo||"—")+'</td><td class="num">'+fmtNum(p.stock)+' '+esc(p.unit||"")+'</td></tr>').join("");
     return '<div class="card"><div class="row"><div><b style="font-size:16px">'+esc(s.name)+'</b><br>'+
       '<span class="small">'+(s.phone?"📞 "+esc(s.phone):"")+(s.phone&&s.address?" &nbsp; ":"")+(s.address?esc(s.address):"")+'</span></div>'+
-      '<div style="display:flex;gap:6px"><button class="btn btn-ghost" onclick="supplierLedger(\''+s.id+'\')">Ledger</button><button class="btn btn-green" onclick="openPayment(\'out\',\''+s.id+'\',null,\'supplier\')">💰 Pay</button><button class="btn btn-green" onclick="waSupplierOrder(\''+s.id+'\')">WhatsApp Order</button>'+(isAdmin()?'<button class="btn btn-ghost" onclick="openSupplier(\''+s.id+'\')">Edit</button>':"")+''+
+      '<div style="display:flex;gap:6px"><button class="btn btn-ghost" onclick="go(\'suppliers\',\''+s.id+'\')">Ledger</button><button class="btn btn-green" onclick="openPayment(\'out\',\''+s.id+'\',null,\'supplier\')">💰 Pay</button><button class="btn btn-green" onclick="waSupplierOrder(\''+s.id+'\')">WhatsApp Order</button>'+(isAdmin()?'<button class="btn btn-ghost" onclick="openSupplier(\''+s.id+'\')">Edit</button>':"")+''+
       ''+(isAdmin()?'<button class="btn btn-ghost" onclick="delSupplier(\''+s.id+'\')" style="color:var(--red)">Delete</button>':"")+'</div></div>'+
       '<div class="row small" style="margin-top:8px"><span>Products: <b>'+prods.length+'</b></span><span>Stock: <b>'+fmtNum(units)+' units</b></span><span>Stock value: <b>'+fmt(val)+'</b></span><span>Purchases: <b>'+orders.length+'</b></span><span>Balance: <b style="color:'+(bal>0?'var(--red)':bal<0?'var(--green)':'inherit')+'">'+fmt(bal)+'</b></span><span>Last purchase: <b>'+(lastO?fmtDate(lastO.date):"—")+'</b></span></div>'+
       (rows?'<h3 style="margin-top:10px">'+esc(s.name)+' ki Products</h3><table class="tbl"><tr><th>Product</th><th>SKU</th><th>Batch</th><th class="num">Stock</th></tr>'+rows+'</table>':'<p class="small">Koi product link nahi.</p>')+
@@ -2239,19 +2428,36 @@ function delSupplier(id){
 }
 
 /* ---------------- supplier ledger ---------------- */
-function supplierLedger(supId){
-  const s=supById(supId); if(!s) return;
+/* Supplier khata ab customer khata (vAccountLedger) jaisa FULL PAGE hai — pehle
+   modal (popup) tha jo tang tha aur table kaat deta tha (Note button nazar nahi
+   aata tha). Layout ek jaisa, options supplier ke apne: Pay / Payment Return /
+   WhatsApp Order supplier ke; Payment In / Reminder / Season customer ke. */
+function vSupplierLedger(){
+  // suppliers view with param = supplier id shows ledger
+  if(!viewParam) return vSuppliers();
+  const s=supById(viewParam); if(!s) return vSuppliers();
   const ke=supKhataEntries(s); let bal=0;
   const rows=ke.map(e=>{ bal+=(Number(e.debit)||0)-(Number(e.credit)||0);
     const _rec=(e.id&&e.kind)?ctr_findRec(e.kind,e.id):null;
     return '<tr'+(_rec?ctr_markRowAttr(_rec):"")+'><td>'+(e.date?fmtDate(e.date):"—")+'</td><td>'+esc(e.d)+(_rec?ctr_markBadge(_rec):"")+(e.dh?'<div class="small" style="opacity:.75">'+e.dh+'</div>':"")+(_rec?ctr_noteLine(_rec):"")+'</td><td class="num">'+(e.debit?fmt(e.debit):"—")+'</td><td class="num">'+(e.credit?fmt(e.credit):"—")+'</td><td class="num"><b>'+fmt(bal)+'</b></td><td style="white-space:nowrap">'+(_rec?ctr_markBtn(e.kind,e.id)+" "+ctr_noteBtn(e.kind,e.id):"")+'</td></tr>'; }).join("");
-  openModal("Supplier Ledger — "+esc(s.name),
-  '<p class="small">'+(s.phone?"📞 "+esc(s.phone)+"<br>":"")+(s.address?esc(s.address)+"<br>":"")+(s.village?esc(s.village)+"<br>":"")+(s.cnic?"CNIC: "+esc(s.cnic)+"<br>":"")+'</p>'+
-  '<p class="mb">Balance: <b>'+(bal>0?fmt(bal)+" dena hai":bal<0?fmt(-bal)+" advance (supplier owes)":"clear")+'</b></p>'+ctr_tallyLine(s)+
-  '<div class="row mb"><button class="btn btn-green" onclick="openPayment(\'out\',\''+s.id+'\',null,\'supplier\')">💰 Pay Supplier</button><button class="btn btn-blue" onclick="openPayment(\'in\',\''+s.id+'\',null,\'supplier\')">↩️ Payment Return</button><button class="btn btn-ghost" onclick="printSupplierStatement(\''+s.id+'\')">🖨 Print Khata</button>'+ctr_tallyBtn("supplier",s.id)+'</div>'+
-  '<table class="tbl"><tr><th>Date</th><th>Details</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th><th></th></tr>'+rows+'</table>',
-  '<button class="btn btn-ghost" onclick="closeModal()">Close</button>');
+  return `<div class="card"><div class="toolbar"><button class="btn btn-ghost" onclick="go('suppliers')">\u2190 Back</button>
+    <h3 style="margin:0">${esc(s.name)}${usr_lockBadge(s)} ${s.phone?'<span class="small">('+esc(s.phone)+')</span>':""}</h3>
+    <span style="flex:1"></span>
+    <button class="btn btn-green btn-sm" onclick="openPayment('out','${s.id}',null,'supplier')">💰 Pay Supplier</button>
+    <button class="btn btn-blue btn-sm" onclick="openPayment('in','${s.id}',null,'supplier')">↩️ Payment Return</button>
+    <button class="btn btn-blue btn-sm" onclick="printSupplierStatement('${s.id}')">🖨 Print Khata</button>
+    <button class="btn btn-green btn-sm" onclick="waSupLedger('${s.id}')">WhatsApp Khata</button>
+    <button class="btn btn-green btn-sm" onclick="waSupplierOrder('${s.id}')">WhatsApp Order</button>
+    <button class="btn btn-amber btn-sm" onclick="ctr_tallyModal('supplier','${s.id}')">✓ Tally Confirm</button>
+    ${isAdmin()?'<button class="btn btn-ghost btn-sm" onclick="usr_lockModal(\'suppliers\',\''+s.id+'\')">🔒 Lock</button>':""}
+    ${isAdmin()?'<button class="btn btn-ghost btn-sm" onclick="openSupplier(\''+s.id+'\')">Edit</button>':""}</div>
+    ${(s.cnic||s.guarantor||s.village||s.address)?`<p class="small muted mb">${s.cnic?"CNIC: "+esc(s.cnic)+" &nbsp; ":""}${s.guarantor?"Guarantor: "+esc(s.guarantor)+" &nbsp; ":""}${s.village?"Village/City: "+esc(s.village)+" &nbsp; ":""}${s.address?esc(s.address):""}</p>`:""}
+    <p class="mb">Balance: <b>${bal>0?fmt(bal)+" dena hai":bal<0?fmt(-bal)+" advance (supplier owes)":"clear"}</b></p>
+    ${ctr_tallyLine(s)}
+    <table class="tbl"><tr><th>Date</th><th>Details</th><th class="num">Debit</th><th class="num">Credit</th><th class="num">Balance</th><th></th></tr>${rows}</table></div>`;
 }
+/* Purana naam — ab full page kholta hai (accLink aur bahar ke callers ke liye). */
+function supplierLedger(supId){ go('suppliers', supId); }
 
 /* ---------------- purchases ---------------- */
 let purDraft=null;
@@ -2262,9 +2468,9 @@ function vPurchases(){
     rows.map((o,i)=>{ const badge=o.status==="received"?'<span class="badge b-green">Received</span>':o.status==="partial"?'<span class="badge b-amber">Partial</span>':'<span class="badge b-gray">Ordered</span>';
       const hasRec=o.items.some(it=>(Number(it.recQty)||0)>0);
       const act='<button class="btn btn-ghost btn-sm" onclick="viewPurchase(\''+o.id+'\')">View</button>'
-        +(o.status!=="received"?' <button class="btn btn-green btn-sm" onclick="receivePurchase(\''+o.id+'\')">Receive Stock</button>':'')
-        +(hasRec?' <button class="btn btn-amber btn-sm" onclick="adjustReceived(\''+o.id+'\')">Adjust Received</button>':'')
-        +(hasRec?' <button class="btn btn-amber btn-sm" onclick="returnPurchase(\''+o.id+'\')">Return</button>':'')
+        +(isAdmin()&&o.status!=="received"?' <button class="btn btn-green btn-sm" onclick="receivePurchase(\''+o.id+'\')">Receive Stock</button>':'')
+        +(isAdmin()&&hasRec?' <button class="btn btn-amber btn-sm" onclick="adjustReceived(\''+o.id+'\')">Adjust Received</button>':'')
+        +(isAdmin()&&hasRec?' <button class="btn btn-amber btn-sm" onclick="returnPurchase(\''+o.id+'\')">Return</button>':'')
         +' '+(isAdmin()?'<button class="btn btn-blue btn-sm" onclick="editPurchase(\''+o.id+'\')">Edit</button>':"")+''
         +ctr_markBtn("purchase",o.id)+" "+ctr_noteBtn("purchase",o.id)+(isAdmin()?'<button class="btn btn-ghost btn-sm" onclick="usr_lockModal(\'purchases\',\''+o.id+'\')">🔒</button>':"")+' <button class="btn btn-red btn-sm" onclick="delPurchase(\''+o.id+'\')">Delete</button>';
       return '<tr'+ctr_markRowAttr(o)+'><td>'+(i+1)+'</td><td>'+fmtDate(o.date)+'</td><td>'+esc(o.supplier)+ctr_markBadge(o)+ctr_noteLine(o)+usr_lockBadge(o)+'</td><td>'+o.items.length+'</td><td class="num">'+maskAmt(fmt(o.total))+'</td><td>'+badge+'</td><td style="white-space:nowrap">'+act+'</td></tr>'; }).join("")+'</table>'
@@ -2291,7 +2497,7 @@ function openPurchase(editId){
    <div id="po-items"></div>`}
    ${o?"":'<div class="mb"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" id="po-recvnow" checked style="width:auto;margin-top:3px" onchange="document.getElementById(\'po-already\').style.display=this.checked?\'block\':\'none\'"><span><b>Maal receive ho gaya hai</b><br><span class="small">Tick rahe to stock seedha inventory me add ho jayega — naye products khud ban jayenge, puranon me stock barh jayega. GRN jaisi ready purchase ke liye tick rehne dein.</span></span></label><label id="po-already" style="display:block;margin-top:6px;cursor:pointer"><input type="checkbox" id="po-nostock" style="width:auto"> <span class="small"><b>Stock pehle se inventory me maujood hai</b> — tick karein to stock dobara add NAHI hoga, sirf purchase ka record banega (purani manual entry ke liye).</span></label></div>'}
    <div class="grid3 mt"><div><label>Freight (Rs)${locked?' <span class="small">(locked)</span>':""}</label><input id="po-freight" type="number" min="0" value="${o?(o.freight||0):0}" oninput="poRenderItems()"${dis}></div><div><label>Labour (Rs)${locked?' <span class="small">(locked)</span>':""}</label><input id="po-labour" type="number" min="0" value="${o?(o.labour||0):0}" oninput="poRenderItems()"${dis}></div><div><label>Other Cost (Rs)${locked?' <span class="small">(locked)</span>':""}</label><input id="po-other" type="number" min="0" value="${o?(o.otherCost||0):0}" oninput="poRenderItems()"${dis}></div></div>
-   <div class="grid2 mt"><div><label>Advance Paid (Rs)</label><input id="po-advance" type="number" min="0" value="${o?(o.advance||0):0}"></div><div class="small muted" style="align-self:end">${locked?"Received purchase me items aur landed cost lock rehti hai (batches ban chuki hain).":"Freight/labour/other ek dafa likhein — har item ki Eff. Cost me khud distribute ho jayega."}</div></div>`,
+   <div class="grid3 mt"><div><label>Advance Paid (Rs)</label><input id="po-advance" type="number" min="0" value="${o?(o.advance||0):0}"></div><div><label>Advance Method</label><select id="po-advmethod"><option value="cash"${(!o||(o.advMethod||"cash")==="cash")?" selected":""}>Cash</option><option value="bank"${o&&(o.advMethod==="bank")?" selected":""}>Bank / Online</option></select></div><div class="small muted" style="align-self:end">${locked?"Received purchase me items aur landed cost lock rehti hai (batches ban chuki hain).":"Freight/labour/other ek dafa likhein — har item ki Eff. Cost me khud distribute ho jayega."}</div></div>`,
   `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-green" onclick="savePurchase()">${o?"Update Purchase":"Save Purchase"}</button>`, "wide");
   if(!locked) poRenderItems();
 }
@@ -2304,6 +2510,7 @@ function poFillSupplier(){
 }
 function editPurchase(id){ const o=DB.purchases.find(x=>x.id===id); if(o && !usr_lockCheck(o, "purchase")) return; openPurchase(id); }
 function delPurchase(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin delete kar sakta hai.", "err"); return; }
   const i=DB.purchases.findIndex(x=>x.id===id); if(i<0) return;
   const o=DB.purchases[i];
@@ -2386,6 +2593,7 @@ function savePurchase(){
   const freight=Math.round(Number(g("po-freight"))||0), labour=Math.round(Number(g("po-labour"))||0), other=Math.round(Number(g("po-other"))||0);
   const landed=freight+labour+other, total=goodsTotal+landed;
   const advance=Math.min(total, Math.round(Number(g("po-advance"))||0));
+  const advMethod=(document.getElementById("po-advmethod")||{value:"cash"}).value||"cash";
   const pdate=document.getElementById("po-date").value||todayStr();
   if(purEditId){
     const o=DB.purchases.find(x=>x.id===purEditId);
@@ -2393,7 +2601,7 @@ function savePurchase(){
       Object.assign(o,{date:pdate, supplier:sup, phone:g("po-phone"), invoiceRef:g("po-invref"),
         driver:{name:g("po-driver"), phone:g("po-dphone"), vehicle:g("po-vehicle")},
         items:items, goodsTotal:goodsTotal, freight:freight, labour:labour, otherCost:other, landed:landed, total:total,
-        advance:advance, balance:total-advance});
+        advance:advance, advMethod:advMethod, balance:total-advance});
       o.ts=Date.now();
       log("Purchase updated", sup+" "+fmt(total));
     }else if(o){
@@ -2401,7 +2609,7 @@ function savePurchase(){
       const newAdv=Math.min(newTotal, Math.round(Number(g("po-advance"))||0));
       Object.assign(o,{date:pdate, supplier:sup, phone:g("po-phone"), invoiceRef:g("po-invref"),
         driver:{name:g("po-driver"), phone:g("po-dphone"), vehicle:g("po-vehicle")},
-        total:newTotal, advance:newAdv, balance:newTotal-newAdv});
+        total:newTotal, advance:newAdv, advMethod:advMethod, balance:newTotal-newAdv});
       o.ts=Date.now();
       log("Purchase updated (header)", sup+" "+fmt(newTotal));
     }
@@ -2412,7 +2620,7 @@ function savePurchase(){
     const o={id:uid("pur"), date:pdate, ts:Date.now(), supplier:sup, phone:g("po-phone"),
       invoiceRef:g("po-invref"), driver:{name:g("po-driver"), phone:g("po-dphone"), vehicle:g("po-vehicle")},
       items:items, goodsTotal:goodsTotal, freight:freight, labour:labour, otherCost:other, landed:landed, total:total,
-      advance:advance, balance:total-advance, status:"ordered", by:session?session.role:""};
+      advance:advance, advMethod:advMethod, balance:total-advance, status:"ordered", by:session?session.role:""};
     o.items.forEach(it=>{ it.recQty=0; });
     DB.purchases.unshift(o);
     if(recv&&recv.checked){
@@ -2540,6 +2748,7 @@ function applyPurchaseStock(o, qtyFor, warehouseId){
   return any;
 }
 function doReceive(id){
+  if(!isAdmin()){ toast("Sirf Admin stock receive kar sakta hai.", "err"); return; }
   const o=DB.purchases.find(x=>x.id===id); if(!o) return;
   const whEl=document.getElementById("rc-wh"); const any=applyPurchaseStock(o, i=>{ const el=document.getElementById("rc-"+i); return el?el.value:0; }, whEl?whEl.value:"wh-shop");
   if(!any){ toast("Koi qty receive nahi hui.", "err"); return; }
@@ -2564,6 +2773,8 @@ function returnPurchase(id){
   '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-amber" onclick="doPurchaseReturn(this.dataset.id)" data-id="'+id+'">Confirm Return</button>');
 }
 function doPurchaseReturn(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
+  if(!isAdmin()){ toast("Sirf Admin purchase return kar sakta hai.", "err"); return; }
   const o=DB.purchases.find(x=>x.id===id); if(!o) return;
   const rets=o.items.map((it,i)=>{ const el=document.getElementById("pr-"+i); const rel=document.getElementById("prr-"+i); return {qty:Math.round((Number(el?el.value:0)||0)*100)/100, reason:rel?rel.value:"Other"}; });
   if(!rets.some(r=>r.qty>1e-9)){ toast("Koi return qty nahi likhi.", "err"); return; }
@@ -2611,6 +2822,7 @@ function doPurchaseReturn(id){
 }
 function adjustReceived(id){
   const o=DB.purchases.find(x=>x.id===id); if(!o){ toast("Purchase nahi mili.", "err"); return; }
+  if(!usr_lockCheck(o, "purchase")) return;
   const hasRec=o.items.some(it=>(Number(it.recQty)||0)>0);
   if(!hasRec){ toast("Abhi kuch receive nahi hua — Receive Stock use karein.", "err"); return; }
   openModal("Adjust Received — "+esc(o.supplier),
@@ -2627,6 +2839,7 @@ function findBatchPurchase(bid){
   return null;
 }
 function doAdjustReceived(id){
+  if(!isAdmin()){ toast("Sirf Admin received qty adjust kar sakta hai.", "err"); return; }
   const o=DB.purchases.find(x=>x.id===id); if(!o) return;
   const news=o.items.map((it,i)=>{ const el=document.getElementById("ar-"+i); return Math.round((Number(el?el.value:it.recQty)||0)*100)/100; });
   /* pehle validate */
@@ -2686,8 +2899,8 @@ function vAccounts(){
     <div class="stat"><div class="lbl">Customer Advances</div><div class="val">${maskAmt(fmt(totAdv))}</div><div class="sub">shop owes customers</div></div>
     <div class="stat"><div class="lbl">Total Accounts</div><div class="val">${DB.customers.length}</div><div class="sub">customer ledgers</div></div>
   </div>
-  <div class="card"><div class="toolbar"><button class="btn btn-green" onclick="openAccount()">+ Add Account</button>${ctr_bulkCount()?'<button class="btn btn-amber" onclick="ctr_bulkEditModal()">✎ Bulk Edit ('+ctr_bulkCount()+')</button>':""}<input class="grow" id="acc-search" placeholder="Search name / phone / village..." value="${esc(accQ)}" oninput="accSearch(this)" autocomplete="off"></div>${ux_accFilterRow()}
-  ${list.length? '<table class="tbl"><tr><th><input type="checkbox" onclick="ctr_bulkToggleAll(this)" title="Sab select karein"></th><th>Customer</th><th>Contact / Village</th><th>Type</th><th class="num">Balance</th><th></th></tr>'+
+  <div class="card"><div class="toolbar"><button class="btn btn-green" onclick="openAccount()">+ Add Account</button>${ctr_bulkCount()?(usr_can("books")?'<button class="btn btn-amber" onclick="ctr_bulkEditModal()">✎ Bulk Edit ('+ctr_bulkCount()+')</button>':"")+'<button class="btn btn-ghost btn-sm" onclick="ctr_bulkClear()">✕ Clear selection</button>':""}<input class="grow" id="acc-search" placeholder="Search name / phone / village..." value="${esc(accQ)}" oninput="accSearch(this)" autocomplete="off"></div>${ux_accFilterRow()}
+  ${list.length? '<table class="tbl"><tr><th><input type="checkbox"'+(list.every(c=>ctr_bulkSel[c.id])?' checked':'')+' onclick="ctr_bulkToggleAll(this)" title="Sab select / untick karein"></th><th>Customer</th><th>Contact / Village</th><th>Type</th><th class="num">Balance</th><th></th></tr>'+
     list.map(c=>{ const b=custBalance(c);
       const od=c.promiseDate&&b>0&&c.promiseDate<todayStr();
       return '<tr><td><input type="checkbox" '+(ctr_bulkSel[c.id]?"checked":"")+' onchange="ctr_bulkToggle(\''+c.id+'\',this)"></td><td>'+accLink(c.id, c.name)+usr_lockBadge(c)+(od?'<br><span class="badge b-red">overdue</span>':"")+'</td><td>'+esc(c.phone||"\u2014")+(c.village?'<div class="small">'+esc(c.village)+'</div>':"")+'</td><td>'+(c.accType==="credit"?'<span class="badge b-amber">Credit</span>'+(c.ledgerType==="season"?'<div class="small">season</div>':""):'<span class="badge b-blue">Regular</span>')+(c.creditLimit?'<div class="small">limit '+fmt(c.creditLimit)+'</div>':"")+(c.category?'<div class="small">'+esc(c.category)+'</div>':"")+'</td><td class="num">'+(b>0?'<span class="badge b-red">'+maskAmt(fmt(b))+' due</span>':b<0?'<span class="badge b-blue">'+maskAmt(fmt(-b))+' advance</span>':'<span class="badge b-green">clear</span>')+ctr_tallySmall(c)+'</td><td style="white-space:nowrap"><button class="btn btn-ghost btn-sm" onclick="go(\'accounts\',\''+c.id+'\')">Ledger</button> <button class="btn btn-green btn-sm" onclick="openPayment(\'in\',\''+c.id+'\')">Payment In</button> '+(b>0?' <button class="btn btn-green btn-sm" onclick="waReminder(\''+c.id+'\')">WhatsApp</button>':"")+(isAdmin()?'<button class="btn btn-ghost btn-sm" onclick="usr_lockModal(\'customers\',\''+c.id+'\')">🔒</button>':"")+' <button class="btn btn-red btn-sm" onclick="delAccount(\''+c.id+'\')">Delete</button></td></tr>'; }).join("")+'</table>'
@@ -2765,6 +2978,7 @@ function vAccountLedger(){
     <span style="flex:1"></span>
     <button class="btn btn-green btn-sm" onclick="openPayment('in','${c.id}')">Payment In</button>
     <button class="btn btn-blue btn-sm" onclick="printStatement('${c.id}')">\uD83D\uDDA8 Print Khata</button>
+    <button class="btn btn-green btn-sm" onclick="waCustLedger('${c.id}')">WhatsApp Khata</button>
     <button class="btn btn-amber btn-sm" onclick="ctr_tallyModal('customer','${c.id}')">✓ Tally Confirm</button>
     ${isAdmin()?'<button class="btn btn-ghost btn-sm" onclick="usr_lockModal(\'customers\',\''+c.id+'\')">🔒 Lock</button>':""}
     ${c.ledgerType==="season"?'<button class="btn btn-amber btn-sm" onclick="closeSeason(\''+c.id+'\')">Close Season</button>':""}
@@ -2790,6 +3004,7 @@ function closeSeason(id){
   '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-amber" onclick="doCloseSeason(this.dataset.id)" data-id="'+id+'">Close Season</button>');
 }
 function doCloseSeason(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   const c=custById(id); if(!c) return;
   const bal=custBalance(c);
   const amt=Math.min(Math.max(0,Math.round(Number(document.getElementById("cs-amt").value)||0)), Math.max(0,Math.round(bal)));
@@ -2810,7 +3025,7 @@ function cashRecon(){
   const salesCash=DB.sales.reduce((a,s)=>a+(Number(s.cashPaid)||0),0);
   const payIn=DB.payments.filter(p=>p.method==="cash"&&p.type==="in"&&p.status!=="pending").reduce((a,p)=>a+Number(p.amount),0);
   const payOut=DB.payments.filter(p=>p.method==="cash"&&p.type==="out"&&p.status!=="pending").reduce((a,p)=>a+Number(p.amount),0);
-  const purAdv=DB.purchases.reduce((a,p)=>a+(Number(p.advance)||0),0);
+  const purAdv=DB.purchases.reduce((a,p)=>a+((p.advMethod||"cash")==="cash"?(Number(p.advance)||0):0),0);
   const total=Math.round(open+salesCash+payIn-payOut-purAdv);
   openModal("Cash Reconciliation — Daraaz Milayein",
   '<table class="tbl">'+
@@ -2882,6 +3097,8 @@ function vHolds(){
     <tbody>${hist||'<tr><td colspan="6" class="muted">No history.</td></tr>'}</tbody></table></div></div>`;
 }
 function saveHold(){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
+  if(!usr_require("pay")) return;
   if(!draft.items.length){ toast("Bill khaali hai.", "err"); return; }
   const nm = draft.customerId ? (custById(draft.customerId)||{}).name : (draft.walkinName||"").trim();
   if(!nm){ toast("Customer select karein ya Walk-in naam likhein.", "err"); return; }
@@ -2920,6 +3137,8 @@ function pickHold(id){
     `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-green" onclick="doPickHold('${id}')">✓ Complete Sale</button>`);
 }
 function doPickHold(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
+  if(!usr_require("sell")) return;
   const h=DB.holds.find(x=>x.id===id); if(!h||h.status!=="active") return;
   const nowAmt=Math.max(0, Math.round(Number(document.getElementById("pk-amt").value)||0));
   const method=document.getElementById("pk-method").value;
@@ -3185,6 +3404,7 @@ function vPayments(){
 }
 
 function delPayment(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin delete kar sakta hai.", "err"); return; }
   const i=DB.payments.findIndex(p=>p.id===id); if(i<0) return;
   const p=DB.payments[i];
@@ -3386,6 +3606,7 @@ function vLogs(){
 function vSettings(){
   const s=DB.settings;
   return `<div class="row" style="align-items:start">
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1;min-width:0">
   <div class="card"><h3>Shop Settings</h3>
     <div class="grid2">
       <div><label>Shop Name</label><input id="s-name" value="${esc(s.shopName)}"></div>
@@ -3407,27 +3628,34 @@ function vSettings(){
     <p class="small mb">Is date se pehle ki entries dashboard par flag hoti hain (Date Check).</p>
     <div><label>Shop Start Date</label><input id="s-startdate" type="date" value="${esc(s.startDate||"")}"></div>
   </div>
+  ${ux_demoSettingsHtml()}${License.settingsHtml()}${cat_settingsHtml()}
+  </div>
+  <div style="display:flex;flex-direction:column;gap:12px;flex:1;min-width:0">
   <div class="card"><h3>Backup &amp; Restore</h3>
     <p class="small mb">Backup file download kar ke apne <b>WhatsApp (khud ko message)</b>, <b>USB</b> ya doosre mobile me zaroor rakhein — taake laptop chori ya kharab hone par data wapas mil jaye.</p>
     <div class="mb">Last backup: <b>${s.lastBackupAt?new Date(s.lastBackupAt).toLocaleString():"kabhi nahi"}</b></div>
     <button class="btn btn-green btn-block mb" onclick="backupNow()">\u2b07 Backup Now (download file)</button>
     <div><label>Restore from backup file</label><input type="file" accept=".json,application/json" onchange="openRestore(this)"></div>
-    <hr class="sep"><h3>\uD83D\uDCCA Google Sheet Sync <span class="small">(FREE — koi Client ID nahi)</span></h3>
-    <p class="small mb">Apni Google Sheet ko POS ka <b>database</b> banayein. Har entry (sale, purchase, product, khata...) <b>khud-bakhud sheet me jayegi</b>, aur app kholne par <b>sheet se latest data aa jayega</b> — laptop aur phone dono sync. App khula ho to har 90 second me sheet se naya data khud aa jayega aur net wapas aane par bhi sync ho jayega. <b>100% free</b> hai, Google koi charge nahi karta.</p>
+    <hr class="sep"><h3>\uD83D\uDD04 Sync (Phone \u2194 PC)</h3>
+    <div class="mb"><label>Sync tareeqa</label><select id="s-syncmode" onchange="syncModeChanged()"><option value="central"${(s.syncMode||"central")==="central"?" selected":""}>Central Sync — recommended (kuch set nahi karna)</option><option value="custom"${s.syncMode==="custom"?" selected":""}>Apni Google Sheet (advanced)</option></select></div>
+    <div id="sync-central-sec" class="mb${(s.syncMode||"central")==="central"?"":" hidden"}"><p class="small">Central Sync: license active hai to sync khud on hai — koi Google Sheet ya script set nahi karni. Data aap ke device par rehta hai, server sirf phone aur PC ke darmiyan sync karta hai.</p></div>
+    <div id="sync-custom-sec" class="mb${s.syncMode==="custom"?"":" hidden"}"><p class="small mb">Apni Google Sheet ko POS ka <b>database</b> banayein. Har entry (sale, purchase, product, khata...) <b>khud-bakhud sheet me jayegi</b>, aur app kholne par <b>sheet se latest data aa jayega</b> — laptop aur phone dono sync. <b>100% free</b> hai, Google koi charge nahi karta.</p>
     <div class="mb"><label>Sheet Web App URL <span class="small">(Apps Script deploy ke baad milta hai)</span></label><input id="s-sheeturl" value="${esc(s.sheetUrl||"")}" placeholder="https://script.google.com/macros/s/.../exec"></div>
-    <div class="mb"><label><input type="checkbox" id="s-sheetsync" ${s.sheetSync?"checked":""}> Auto-sync on rakhein (har tabdeeli sheet par jayegi, kholne par sheet se load hoga)</label></div>
-    <div class="mb small">Status: <b id="sheet-status">${sheetStatusText()}</b></div>
     <div class="grid2 mb">
       <button class="btn btn-blue" onclick="sheetTest()">\uD83D\uDD17 Test Connection</button>
       <button class="btn btn-ghost" onclick="sheetGuide()">\u2753 Sheet kaise banayein?</button>
-    </div>
+    </div></div>
+    <div class="mb"><label><input type="checkbox" id="s-sheetsync" ${s.sheetSync?"checked":""}> Auto-sync on rakhein (har tabdeeli sync hogi, kholne par latest data aayega)</label></div>
+    <div class="mb small">Status: <b id="sheet-status">${sheetStatusText()}</b></div>
     <button class="btn btn-green btn-block mb" onclick="sheetSyncNow()">\u2601\ufe0f Abhi Sync Karein (bhejein + layein)</button>
-    <p class="small">Pehle <b>Save Settings</b> dabayein taake URL save ho jaye.</p>
+    <p class="small">Pehle <b>Save Settings</b> dabayein taake sync settings save ho jayein.</p>
     ${ux_driveSettingsHtml()}
     ${isAdmin()?`<hr class="sep"><h3 style="color:var(--red)">Danger Zone</h3>
     <p class="small mb">Saara data (products, sales, khata, payments) hamesha ke liye delete ho jayega.</p>
     <button class="btn btn-red btn-block" onclick="wipeAll()">Sab Data Delete Karein</button>`:""}
-  </div></div><div class="row mt" style="align-items:start">${ux_themeSettingsHtml()}${ux_demoSettingsHtml()}${License.settingsHtml()}</div>`;
+  </div>
+  ${ux_themeSettingsHtml()}
+  </div></div>`;
 }
 function saveSettings(){
   if(!usr_require("settings")) return;
@@ -3443,6 +3671,7 @@ function saveSettings(){
   if(_sd) DB.settings.startDate=_sd;
   DB.settings.sheetUrl=document.getElementById("s-sheeturl").value.trim();
   DB.settings.sheetSync=document.getElementById("s-sheetsync").checked;
+  DB.settings.syncMode=document.getElementById("s-syncmode").value;
   DB.settings.driveFolderPath=(document.getElementById("s-drivepath")||{value:""}).value.trim();
   DB.settings.driveDaily=!!(document.getElementById("s-drivedaily")||{checked:false}).checked;
   log("Settings updated",""); saveDB(); applySettings(); render(); toast("Settings saved.", "ok");
@@ -3511,10 +3740,12 @@ function doWipeAll(){
   toast("Backup banaya ja raha hai...", "");
   backupNowAsync().then(function(){
     const keepUsers=DB.users||[];
+    const keepDeleted=DB.deleted||[]; // tombstones bachao — warna wipe ke baad sync deleted entries wapis le aayega
     const shop={shopName:DB.settings.shopName, address:DB.settings.address, phones:DB.settings.phones, invoicePrefix:DB.settings.invoicePrefix};
     const bakAt=DB.settings.lastBackupAt, keepStart=DB.settings.startDate;
-    DB=seedDB(); Object.assign(DB.settings, shop); DB.settings.lastBackupAt=bakAt; DB.settings.startDate=keepStart; DB.users=keepUsers; saveDB();
+    DB=seedDB(); Object.assign(DB.settings, shop); DB.settings.lastBackupAt=bakAt; DB.settings.startDate=keepStart; DB.users=keepUsers; DB.deleted=keepDeleted;
     log("All data wiped","");
+    saveDB();
     go("dashboard");
     toast("Saara data delete ho gaya. Backup pehle save ho gaya tha (PC: Documents/Agri Mall POS/backups/).", "ok");
   }).catch(function(e){
@@ -3759,14 +3990,14 @@ var License = (function(){
   }
 
   /* ---------- server calls (same POST pattern as sheet sync) ---------- */
-  function callApi(action, body){
+  function callApi(action, body, timeoutMs){
     var payload = { action: action };
     for(var k in body) payload[k] = body[k];
     var ctl = null, timer = null;
     try{
       if(typeof AbortController !== "undefined"){
         ctl = new AbortController();
-        timer = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, 20000);
+        timer = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, timeoutMs || 20000);
       }
     }catch(e){}
     return fetch(LICENSE_ENDPOINT, {
@@ -3985,6 +4216,7 @@ var License = (function(){
     updateBanner:updateBanner, showActivationScreen:showActivationScreen,
     hideActivationScreen:hideActivationScreen, onActivateClick:onActivateClick,
     machineId:machineId, endpoint:endpoint, endpointConfigured:endpointConfigured,
+    callApi:callApi,
     normalizeKey:normalizeKey, formatValid:formatValid, checksumValid:checksumValid,
     keyValid:keyValid, checksumFor:checksumFor
   };
@@ -4973,7 +5205,7 @@ function ac_saveCheque() {
     ch.issueDate = issueDate; ch.dueDate = dueDate; ch.note = note; ch.direction = direction;
     ch.ts = Date.now();
     const p = DB.payments.find(x => x.id === ch.linkedPaymentId);
-    if (p) { p.amount = amount; p.date = issueDate; p.accountId = partyId; p.accountName = ch.partyName; p.ref = "Cheque " + chequeNo + " (" + bank + ")"; p.ts = Date.now(); }
+    if (p) { p.amount = amount; p.date = issueDate; p.accountId = partyId; p.accountName = ch.partyName; p.ref = "Cheque " + chequeNo + " (" + bank + ")"; p.ts = Date.now(); p.type = direction; p.kind = partyType; p.purpose = direction === "in" ? "Cheque received (pending clear)" : "Cheque issued (pending clear)"; }
     log("Cheque updated", chequeNo + " " + fmt(amount) + " • " + ch.partyName);
     saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Cheque update ho gaya.", "ok");
     ac_chequeEditId = null;
@@ -4988,6 +5220,7 @@ function ac_saveCheque() {
   saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Cheque save ho gaya (pending). Linked receipt: " + p.no, "ok");
 }
 function ac_clearCheque(id) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin cheque clear kar sakta hai.", "err"); return; }
   const ch = ac_cheques().find(c => c.id === id);
   if (!ch || ch.status !== "pending") return;
@@ -4998,6 +5231,7 @@ function ac_clearCheque(id) {
   saveDB(); maybeAutoBackup(); render(); toast("Cheque clear ho gaya — raqam bank me aa gayi.", "ok");
 }
 function ac_reverseCheque(id, status, verb) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin ye kar sakta hai.", "err"); return; }
   const ch = ac_cheques().find(c => c.id === id);
   if (!ch || ch.status !== "pending") return;
@@ -5011,6 +5245,7 @@ function ac_reverseCheque(id, status, verb) {
 function ac_bounceCheque(id) { ac_reverseCheque(id, "bounced", "BOUNCE"); }
 function ac_returnCheque(id) { ac_reverseCheque(id, "returned", "RETURN (wapis)"); }
 function ac_delCheque(id) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin delete kar sakta hai.", "err"); return; }
   const i = ac_cheques().findIndex(c => c.id === id);
   if (i < 0) return;
@@ -5077,6 +5312,7 @@ function ac_printCheques() {
     ac_tblHead([{ t: "Due Date" }, { t: "Party" }, { t: "Bank / Cheque No" }, { t: "Dir" }, { t: "Amount", num: true }, { t: "Status" }]) + rows + "</table>" +
     "<p>Total pending: <b>" + fmt(ac_sum(list.filter(c => c.status === "pending"), c => c.amount)) + "</b></p>");
   log("Cheque register printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5137,6 +5373,7 @@ function ac_saveJournal() {
   saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Journal entry save ho gayi.", "ok");
 }
 function ac_delJournal(id) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin delete kar sakta hai.", "err"); return; }
   const i = ac_journals().findIndex(x => x.id === id);
   if (i < 0) return;
@@ -5184,6 +5421,7 @@ function ac_printJournals() {
   ac_print("Journal Entries", "JOURNAL / GENERAL VOUCHERS",
     ac_tblHead([{ t: "Date" }, { t: "From" }, { t: "To" }, { t: "Note" }, { t: "Amount", num: true }]) + rows + "</table>");
   log("Journal list printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5197,7 +5435,7 @@ function ac_cashAsOf(date) {
   let c = Number(DB.settings.openingCash) || 0;
   DB.sales.forEach(s => { if ((s.date || "") <= date) c += Number(s.cashPaid) || 0; });
   DB.payments.forEach(p => { if ((p.date || "") > date || p.method !== "cash" || p.status === "pending") return; c += p.type === "in" ? Number(p.amount) || 0 : -(Number(p.amount) || 0); });
-  DB.purchases.forEach(p => { if ((p.date || "") <= date) c -= Number(p.advance) || 0; });
+  DB.purchases.forEach(p => { if ((p.date || "") <= date && (p.advMethod || "cash") === "cash") c -= Number(p.advance) || 0; });
   ac_journals().forEach(j => { if ((j.date || "") > date) return; if (j.toAccountId === "CASH") c += Number(j.amount) || 0; if (j.fromAccountId === "CASH") c -= Number(j.amount) || 0; });
   return Math.round(c);
 }
@@ -5206,7 +5444,7 @@ function ac_cashBookData(date) {
   const rows = [];
   DB.sales.filter(s => s.date === date && Number(s.cashPaid) > 0).forEach(s => rows.push({ ts: s.ts, kind: "sale", ref: s.no, d: "Cash sale — " + (s.customerName || "Walk-in"), inn: Number(s.cashPaid) || 0, out: 0, id: s.id }));
   DB.payments.filter(p => p.date === date && p.method === "cash" && p.status !== "pending").forEach(p => rows.push({ ts: p.ts, kind: "payment", ref: p.no, d: (p.type === "in" ? "Payment received — " : "Payment paid — ") + (p.accountName || "—") + (p.category ? " • " + p.category : "") + (p.purpose ? " — " + p.purpose : ""), inn: p.type === "in" ? Number(p.amount) || 0 : 0, out: p.type === "out" ? Number(p.amount) || 0 : 0, id: p.id }));
-  DB.purchases.filter(p => p.date === date && Number(p.advance) > 0).forEach(p => rows.push({ ts: p.ts, kind: "purchase", ref: p.invoiceRef || "", d: "Purchase advance — " + (p.supplier || ""), inn: 0, out: Number(p.advance) || 0, id: p.id }));
+  DB.purchases.filter(p => p.date === date && Number(p.advance) > 0 && (p.advMethod || "cash") === "cash").forEach(p => rows.push({ ts: p.ts, kind: "purchase", ref: p.invoiceRef || "", d: "Purchase advance — " + (p.supplier || ""), inn: 0, out: Number(p.advance) || 0, id: p.id }));
   ac_journals().filter(j => j.date === date && (j.fromAccountId === "CASH" || j.toAccountId === "CASH")).forEach(j => rows.push({ ts: j.ts, kind: "journal", ref: "", d: "Journal — " + ac_partyName(j.fromAccountId) + " → " + ac_partyName(j.toAccountId) + (j.note ? " (" + j.note + ")" : ""), inn: j.toAccountId === "CASH" ? Number(j.amount) || 0 : 0, out: j.fromAccountId === "CASH" ? Number(j.amount) || 0 : 0, id: j.id }));
   rows.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const inT = ac_sum(rows, r => r.inn), outT = ac_sum(rows, r => r.out);
@@ -5252,6 +5490,7 @@ function ac_printCashBook() {
     "<p>Opening Cash: <b>" + fmt(d.opening) + "</b> &nbsp; Cash In: <b>" + fmt(d.inTotal) + "</b> &nbsp; Cash Out: <b>" + fmt(d.outTotal) + "</b> &nbsp; Closing Cash: <b>" + fmt(d.closing) + "</b></p>" +
     ac_tblHead([{ t: "Detail" }, { t: "Cash In", num: true }, { t: "Cash Out", num: true }, { t: "Balance", num: true }]) + rows + "</table>");
   log("Cash book printed", d.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5314,6 +5553,7 @@ function ac_printDayBook() {
     "<p>Cash/Bank Sale: <b>" + fmt(d.cashSale) + "</b> &nbsp; Credit Sale: <b>" + fmt(d.creditSale) + "</b> &nbsp; Purchase: <b>" + fmt(d.purchaseTotal) + "</b> &nbsp; Payments In: <b>" + fmt(d.payIn) + "</b> &nbsp; Payments Out: <b>" + fmt(d.payOut) + "</b> &nbsp; Closing Cash: <b>" + fmt(d.closingCash) + "</b></p>" +
     ac_tblHead([{ t: "Type" }, { t: "Detail" }, { t: "Ref" }, { t: "Amount", num: true }]) + rows + "</table>");
   log("Day book printed", d.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5339,7 +5579,7 @@ function ac_custBalanceAsOf(c, date) {
 function ac_supBalanceAsOf(s, date) {
   let b = Number(s.opening) || 0; if (s.openingDir === "advance") b = -b;
   DB.purchases.forEach(o => { if ((o.date || "") <= date && (o.supplier || "").toLowerCase() === (s.name || "").toLowerCase()) b += (Number(o.total) || 0) - (Number(o.advance) || 0); });
-  supPayments(s).forEach(p => { if ((p.date || "") <= date) b -= (Number(p.amount) || 0); });
+  supPayments(s).forEach(p => { if ((p.date || "") <= date) b += p.type === "in" ? (Number(p.amount) || 0) : -(Number(p.amount) || 0); });
   ac_journals().forEach(j => { if ((j.date || "") > date) return; if (j.fromAccountId === s.id) b -= (Number(j.amount) || 0); if (j.toAccountId === s.id) b += (Number(j.amount) || 0); });
   return Math.round(b);
 }
@@ -5453,6 +5693,7 @@ function ac_printTrial() {
     "<tr><td><b>Total</b></td><td style=\"text-align:right\"><b>" + fmt(tb.totalD) + "</b></td><td><b>Total</b></td><td style=\"text-align:right\"><b>" + fmt(tb.totalC) + "</b></td></tr></table>" +
     "<p>" + (tb.balanced ? "✓ Balanced" : "Difference: " + fmt(tb.totalD - tb.totalC)) + "</p>");
   log("Trial balance printed", tb.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ac_vBalanceSheet() {
   const bs = ac_balanceSheet(ac_bsDate);
@@ -5488,6 +5729,7 @@ function ac_printBalanceSheet() {
     ac_tblHead([{ t: "Assets" }, { t: "Amount", num: true }, { t: "Liabilities & Equity" }, { t: "Amount", num: true }]) + body +
     "<tr><td><b>Total Assets</b></td><td style=\"text-align:right\"><b>" + fmt(bs.totalA) + "</b></td><td><b>Total Liab. + Equity</b></td><td style=\"text-align:right\"><b>" + fmt(bs.totalL + bs.equity) + "</b></td></tr></table>");
   log("Balance sheet printed", bs.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ac_vPL() {
   const pl = ac_plData(ac_plFrom, ac_plTo);
@@ -5505,7 +5747,6 @@ function ac_vPL() {
     "<table class=\"tbl\"><tr><th></th><th class=\"num\">Amount</th></tr>" +
     "<tr><td>Sales (total)</td><td class=\"num\">" + maskAmt(fmt(pl.salesTotal)) + "</td></tr>" +
     "<tr><td>Less: Cost of Goods Sold (COGS)</td><td class=\"num\">(" + maskAmt(fmt(pl.cogs)) + ")</td></tr>" +
-    "<tr><td>Less: Discounts given</td><td class=\"num\">(" + maskAmt(fmt(pl.disc)) + ")</td></tr>" +
     "<tr><td><b>Gross Profit</b></td><td class=\"num\"><b>" + maskAmt(fmt(pl.gross)) + "</b></td></tr>" +
     "<tr><td>Add: Other income (unlinked receipts)</td><td class=\"num\">" + maskAmt(fmt(pl.otherIncome)) + "</td></tr>" +
     "<tr><td>Less: Shop expenses</td><td class=\"num\">(" + maskAmt(fmt(pl.shopExp)) + ")</td></tr>" +
@@ -5518,13 +5759,13 @@ function ac_printPL() {
   ac_print("Profit & Loss", "PROFIT & LOSS — " + fmtDate(pl.from) + " to " + fmtDate(pl.to),
     "<table><tr><td>Sales (" + pl.bills + " invoices)</td><td style=\"text-align:right\">" + fmt(pl.salesTotal) + "</td></tr>" +
     "<tr><td>Less: Cost of Goods Sold</td><td style=\"text-align:right\">(" + fmt(pl.cogs) + ")</td></tr>" +
-    "<tr><td>Less: Discounts given</td><td style=\"text-align:right\">(" + fmt(pl.disc) + ")</td></tr>" +
     "<tr><td><b>Gross Profit</b></td><td style=\"text-align:right\"><b>" + fmt(pl.gross) + "</b></td></tr>" +
     "<tr><td>Add: Other income</td><td style=\"text-align:right\">" + fmt(pl.otherIncome) + "</td></tr>" +
     "<tr><td>Less: Shop expenses</td><td style=\"text-align:right\">(" + fmt(pl.shopExp) + ")</td></tr>" +
     "<tr><td><b>Net Profit / (Loss)</b></td><td style=\"text-align:right\"><b>" + fmt(pl.net) + "</b></td></tr>" +
     "<tr><td>Home expenses (drawings)</td><td style=\"text-align:right\">" + fmt(pl.homeExp) + "</td></tr></table>");
   log("P&L printed", pl.from + " to " + pl.to);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5610,6 +5851,7 @@ function ac_printProfitSheet() {
     rows.map(r => "<tr><td>" + esc(r.name || r.key) + "</td><td style=\"text-align:right\">" + fmt(r.sales) + "</td><td style=\"text-align:right\">" + fmt(r.cogs) + "</td><td style=\"text-align:right\"><b>" + fmt(r.profit) + "</b></td><td style=\"text-align:right\">" + r.margin + "%</td></tr>").join("") + "</table>";
   ac_print("Profit Sheets", "PROFIT SHEETS — " + fmtDate(ac_psFrom) + " to " + fmtDate(ac_psTo), sec("Profit by Company", g.byCompany) + sec("Profit by Category", g.byCategory) + sec("Profit by Party", g.byParty));
   log("Profit sheets printed", ac_psFrom + " to " + ac_psTo);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5643,8 +5885,19 @@ function ac_areaLedgerData() {
   else list.sort((a, b) => a.name.localeCompare(b.name));
   const groups = {};
   list.forEach(r => { (groups[r.area] = groups[r.area] || []).push(r); });
-  const gList = Object.keys(groups).map(a => ({ area: a, rows: groups[a], total: groups[a].reduce((x, r) => x + r.balance, 0) })).sort((a, b) => b.total - a.total);
-  return { groups: gList, total: list.reduce((x, r) => x + r.balance, 0), count: list.length, areas: areas };
+  /* Har area ke alag totals: receivable (customers se lena) aur payable
+     (suppliers ko dena) kabhi ek "total" me nahi milaye jate — wo do alag
+     cheezein hain. Net = receivable − payable, sirf "Net" label ke saath.
+     `total` (sab balances ka sum) sirf sort key ke liye rehta hai. */
+  const gList = Object.keys(groups).map(a => {
+    const rs = groups[a];
+    const recv = rs.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
+    const pay = rs.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
+    return { area: a, rows: rs, total: rs.reduce((x, r) => x + r.balance, 0), recv: recv, pay: pay, net: recv - pay };
+  }).sort((a, b) => b.total - a.total);
+  const recvTotal = list.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
+  const payTotal = list.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
+  return { groups: gList, total: list.reduce((x, r) => x + r.balance, 0), recv: recvTotal, pay: payTotal, net: recvTotal - payTotal, count: list.length, areas: areas };
 }
 function ac_areaSearch(el) { const pos = el.selectionStart; ac_areaQ = el.value; render(); keepSearchFocus("ac-area-search", pos); }
 function ac_vAreaLedger() {
@@ -5652,7 +5905,7 @@ function ac_vAreaLedger() {
   const recvTotal = ac_sum(DB.customers, c => Math.max(0, custBalance(c)));
   const payTotal = ac_sum(DB.suppliers, s => Math.max(0, supBalance(s)));
   const sections = d.groups.map(g =>
-    "<div class=\"card mt\"><div class=\"toolbar\"><b>📍 " + esc(g.area) + "</b><span class=\"small\">" + g.rows.length + " parties</span><span style=\"flex:1\"></span><span>Area total: <b>" + maskAmt(fmt(g.total)) + "</b></span></div>" +
+    "<div class=\"card mt\"><div class=\"toolbar\"><b>📍 " + esc(g.area) + "</b><span class=\"small\">" + g.rows.length + " parties</span><span style=\"flex:1\"></span><span class=\"small\">Receivable: <b>" + maskAmt(fmt(g.recv)) + "</b> · Payable: <b>" + maskAmt(fmt(g.pay)) + "</b> · Net: <b>" + maskAmt(fmt(g.net)) + "</b></span></div>" +
     "<table class=\"tbl\"><tr><th>Party</th><th>Type</th><th>Last Entry</th><th class=\"num\">Balance</th></tr>" +
     g.rows.map(r => "<tr><td>" + accLink(r.id, r.name) + "</td><td>" + (r.type === "customer" ? "<span class=\"badge b-blue\">Customer</span>" : "<span class=\"badge b-amber\">Supplier</span>") + "</td><td>" + (r.last ? fmtDateTime(r.last) : "—") + "</td><td class=\"num\"><b style=\"color:" + (r.balance > 0 ? "var(--red)" : r.balance < 0 ? "var(--green)" : "inherit") + "\">" + maskAmt(fmt(r.balance)) + "</b></td></tr>").join("") + "</table></div>").join("");
   return "<div class=\"card mb\"><div class=\"toolbar\"><b>Area Ledger</b>" +
@@ -5664,15 +5917,16 @@ function ac_vAreaLedger() {
     "<button class=\"btn btn-blue btn-sm\" onclick=\"ac_printAreaLedger()\">🖨 Print</button></div>" +
     "<div class=\"grid3\"><div class=\"stat blue\"><div class=\"lbl\">Receivable (customers)</div><div class=\"val\">" + maskAmt(fmt(recvTotal)) + "</div><div class=\"sub\">customers se lena hai</div></div>" +
     "<div class=\"stat amber\"><div class=\"lbl\">Payable (suppliers)</div><div class=\"val\">" + maskAmt(fmt(payTotal)) + "</div><div class=\"sub\">suppliers ko dena hai</div></div>" +
-    "<div class=\"stat\"><div class=\"lbl\">Shown</div><div class=\"val\">" + d.count + " parties</div><div class=\"sub\">filtered total " + maskAmt(fmt(d.total)) + "</div></div></div></div>" +
+    "<div class=\"stat\"><div class=\"lbl\">Shown</div><div class=\"val\">" + d.count + " parties</div><div class=\"sub\">filtered Net " + maskAmt(fmt(d.net)) + " (recv " + maskAmt(fmt(d.recv)) + " − pay " + maskAmt(fmt(d.pay)) + ")</div></div></div></div>" +
     (d.groups.length ? sections : "<div class=\"card\"><div class=\"empty\"><div class=\"big\">📍</div>No parties match these filters.</div></div>");
 }
 function ac_printAreaLedger() {
   const d = ac_areaLedgerData();
-  const secs = d.groups.map(g => "<h3>" + esc(g.area) + " — total " + fmt(g.total) + "</h3>" + ac_tblHead([{ t: "Party" }, { t: "Type" }, { t: "Last Entry" }, { t: "Balance", num: true }]) +
+  const secs = d.groups.map(g => "<h3>" + esc(g.area) + " — Receivable " + fmt(g.recv) + " · Payable " + fmt(g.pay) + " · Net " + fmt(g.net) + "</h3>" + ac_tblHead([{ t: "Party" }, { t: "Type" }, { t: "Last Entry" }, { t: "Balance", num: true }]) +
     g.rows.map(r => "<tr><td>" + esc(r.name) + "</td><td>" + r.type + "</td><td>" + (r.last ? fmtDateTime(r.last) : "—") + "</td><td style=\"text-align:right\"><b>" + fmt(r.balance) + "</b></td></tr>").join("") + "</table>").join("");
   ac_print("Area Ledger", "AREA LEDGER — " + fmtDate(todayStr()), secs);
   log("Area ledger printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ac_payRecvData() {
   let rows = [];
@@ -5720,6 +5974,7 @@ function ac_printPayRecv() {
   ac_print(title + " Report", title + " — " + fmtDate(todayStr()) + " — Total " + fmt(d.total),
     ac_tblHead([{ t: "Party" }, { t: "Area" }, { t: "Account Type" }, { t: "Balance", num: true }]) + rows + "</table>");
   log(title + " report printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5764,6 +6019,7 @@ function ac_printProfitAnalysis() {
     "<p>Sales: <b>" + fmt(pl.salesTotal) + "</b> &nbsp; COGS: <b>" + fmt(pl.cogs) + "</b> &nbsp; Gross Profit: <b>" + fmt(pl.gross) + "</b> &nbsp; Net Profit: <b>" + fmt(pl.net) + "</b></p>" +
     sec("Profit by Category", d.byCategory, r => r.key) + sec("Profit by Company", d.byCompany, r => r.key) + sec("Profit by Product", d.byProduct, r => r.name));
   log("Profit analysis printed", ac_paFrom + " to " + ac_paTo);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -5947,6 +6203,10 @@ function usr_updateUser(id, patch, sys){
       return {ok: false, reason: "Aakhri Admin ko Staff nahi banaya ja sakta."};
     u.role = (patch.role === "admin") ? "admin" : "staff";
     if(u.role === "admin") u.permissions = usr_allPerms();
+    /* Demotion: admin ki sab permissions khatam — staff ko koi permission nahi
+       milti jab tak Admin dobara khud na de (fail-closed; warna demoted user
+       ke paas sab permissions reh jati thin). */
+    else u.permissions = {};
   }
   if(patch.permissions !== undefined && u.role !== "admin") u.permissions = usr_normPerms(patch.permissions);
   if(patch.active !== undefined && patch.active !== u.active){
@@ -6289,6 +6549,9 @@ function usr_roleChanged(){
   var box = document.getElementById("usr-f-perms");
   if(box) box.style.opacity = role === "admin" ? "0.45" : "1";
   if(box) box.querySelectorAll("input").forEach(function(c){ c.disabled = (role === "admin"); if(role === "admin") c.checked = true; });
+  /* Admin se Staff par wapas aao to sab boxes untick — warna admin ke
+     force-checked boxes staff ke liye bhi save ho jate (M7). */
+  if(role !== "admin" && box) box.querySelectorAll("input").forEach(function(c){ c.checked = false; });
 }
 function usr_userForm(id){
   var u = id ? usr_findUser(id) : null;
@@ -7091,11 +7354,16 @@ function ctr_bulkToggle(id, el){
   render();
 }
 function ctr_bulkToggleAll(el){
-  const list = DB.customers.filter(c => !accQ || (c.name + " " + (c.phone || "") + " " + (c.village || "")).toLowerCase().includes((accQ || "").toLowerCase()));
+  const q = (accQ || "").toLowerCase();
+  const searched = DB.customers.filter(c => !q || (c.name + " " + (c.phone || "") + " " + (c.village || "")).toLowerCase().includes(q));
+  /* Jo list screen par nazar aa rahi hai wohi select/untick ho (Area/Type/Ledger filters bhi lagoo) —
+     pehle sirf search lagta tha, filter se chhupa hua account bhi select ho jata tha. */
+  const list = (typeof ux_accFiltered === "function") ? ux_accFiltered(searched) : searched;
   if(el && el.checked) list.forEach(c => { ctr_bulkSel[c.id] = true; });
   else list.forEach(c => { delete ctr_bulkSel[c.id]; });
   render();
 }
+function ctr_bulkClear(){ ctr_bulkSel = {}; render(); }
 function ctr_bulkEditModal(){
   const n = ctr_bulkCount();
   if(!n){ toast("Pehle accounts select karein (checkbox se).", "err"); return; }
@@ -7114,6 +7382,7 @@ function ctr_bulkEditModal(){
     '<button class="btn btn-green" onclick="ctr_bulkSave()">Save — ' + n + ' accounts update karein</button>');
 }
 function ctr_bulkSave(){
+  if(!usr_require("books")) return;
   const ids = Object.keys(ctr_bulkSel).filter(k => ctr_bulkSel[k]);
   if(!ids.length){ closeModal(); return; }
   const want = k => { const el = document.getElementById("ctr-bulk-chk-" + k); return !!(el && el.checked); };
@@ -7127,6 +7396,7 @@ function ctr_bulkSave(){
   let done = 0;
   ids.forEach(id => {
     const c = custById(id); if(!c) return;
+    if(typeof usr_lockCheck === "function" && !usr_lockCheck(c, "account")) return; // locked account bulk me bhi skip
     Object.assign(c, changes); ctr_touch(c); done++;
   });
   log("Bulk account edit", done + " accounts — " + Object.keys(changes).join(", "));
@@ -7177,6 +7447,7 @@ function ctr_printSaleUrdu(id){
   const s = DB.sales.find(x => x.id === id); if(!s) return;
   doPrint("Bill " + s.no, ctr_billHtmlUrdu(s));
   log("Bill printed (Urdu)", s.no);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* ---------------- module init ---------------- */
@@ -7207,7 +7478,7 @@ try{ ctr_injectCss(); }catch(e){}
 let ux_guideQ = "", ux_guideSel = "";
 let ux_regSel = "", ux_regFrom = todayStr().slice(0, 8) + "01", ux_regTo = todayStr();
 let ux_accArea = "all", ux_accType = "all", ux_accLedger = "all";
-let ux_supArea = "all", ux_supBal = "all";
+let ux_supArea = "all", ux_supBal = "all", ux_supQ = "";
 
 /* ================= 1. USER GUIDE + PER-VIEW HELP ================= */
 /* Articles in simple Roman Urdu + English — har article: title, keywords
@@ -7215,12 +7486,12 @@ let ux_supArea = "all", ux_supBal = "all";
 const UX_ARTICLES = [
   {id:"start", title:"Shuruaat — pehli dafa app kaise set karein (Getting started)",
    keywords:"setup shuruaat start pehli dafa shop name pin licence",
-   steps:["Pehli dafa app kholein to Setup screen aayegi — Shop Name, Phones, Address, Dealer Licence Number aur Admin PIN likhein, phir Save dabayein.",
+   steps:["Pehli dafa app kholein to Welcome screen aayegi — license key likh kar Activate dabayein, phir Setup screen aayegi: Shop Name, Phones, Address aur Dealer Licence Number likhein, phir apna Admin username + password banayein aur Save dabayein.",
     "Settings me ja kar Opening Cash likhein (dukaan me maujood naqd raqam).",
     "Inventory me ja kar apni products add karein (naam, category, unit, cost, price, stock).",
     "Accounts me apne khata customers add karein — jinko udhaar dena hai.",
     "Ab New Sale se pehla bill banayein. Har screen ke upar ? button se us screen ki madad mil jayegi."],
-   tip:"Admin PIN yaad rakhein — yehi app ka lock hai. Staff ka alag PIN Settings me banayein."},
+   tip:"Admin username + password yaad rakhein — yehi app ka lock hai. Staff ka alag username + password Users view se banayein (Admin only)."},
   {id:"account", title:"Account (Khata) kaise banayein — Add a customer account",
    keywords:"account khata customer add naya udhaar credit limit village",
    steps:["Sidebar se Accounts kholein, phir + Add Account dabayein.",
@@ -7249,7 +7520,7 @@ const UX_ARTICLES = [
    keywords:"profit loss munafa nuqsan report hisab",
    steps:["Sidebar se Reports kholein.",
     "Period chunein (aaj, is hafta, is mahina, ya apni dates).",
-    "Total Sales, Total Profit aur har product ki sale dekhein — profit = sale rate minus asal cost (FIFO).",
+    "Total Sales, Total Profit aur har product ki sale dekhein — profit = sale rate minus asal cost (FEFO — jo batch pehle expire hogi, wo pehle bikegi).",
     "Dashboard par bhi aaj ka profit, udhaar aur Cash in Hand nazar aata hai."],
    tip:"Profit tabhi sahi hoga jab purchase cost sahi likhi ho — cost ghalat ho to profit bhi ghalat niklega."},
   {id:"backup", title:"Backup kaise lein — Take a backup",
@@ -7261,13 +7532,22 @@ const UX_ARTICLES = [
     "Restore ke liye Settings > Backup & Restore me backup file chunein (sirf Admin). Pehle maujooda data ka safety backup khud ban jata hai."],
    tip:"Backup file ke baghair laptop kharab ya chori hone par data wapas NAHI mil sakta — roz backup lein."},
   {id:"sync", title:"Phone aur PC sync kaise karein — Sync phone & PC",
-   keywords:"sync sheet google phone mobile laptop sync",
-   steps:["Settings > Google Sheet Sync me apni Sheet Web App URL likhein aur Auto-sync ON karein, phir Save Settings dabayein.",
-    "Test Connection se check karein ke sheet se rabta ho raha hai.",
-    "Abhi Sync Karein dabayein — pehle sheet se naya data aayega, phir aapka data sheet par jayega.",
-    "Phone par bhi wahi Sheet URL lagayein — sale phone par karein, PC par khud aa jayegi (aur ulta bhi).",
+   keywords:"sync sheet google phone mobile laptop sync central",
+   steps:["Settings > Sync me Central Sync chuna hua hai to kuch nahi karna — license active hai to sync khud on hai. Apni Google Sheet use karni ho to 'Apni Google Sheet (advanced)' chunein, Web App URL likhein aur Auto-sync ON karein, phir Save Settings dabayein.",
+    "Abhi Sync Karein dabayein — pehle server/sheet se naya data aayega, phir aapka data upar jayega.",
+    "Phone par bhi wahi license key se activate karein — sale phone par karein, PC par khud aa jayegi (aur ulta bhi). Ek key se 2 devices (PC + phone) chalte hain.",
+    "Apni Sheet mode me Test Connection se check karein ke sheet se rabta ho raha hai.",
     "Net na ho to koi baat nahi — data device me mehfooz rehta hai, net aate hi sync ho jata hai."],
-   tip:"Sheet sync 100% free hai — Google is ka koi charge nahi karta, koi Client ID nahi chahiye."},
+   tip:"Central Sync free hai — koi setup, koi Client ID nahi chahiye."},
+  {id:"license", title:"License aur Offline — net band ho to kya hoga (License & offline)",
+   keywords:"license key offline net internet grace billing lock activate",
+   steps:["Pehli dafa app kholein to Welcome screen par license key likh kar Activate dabayein — is ke liye ek dafa internet chahiye.",
+    "Activate hone ke baad key aap ke device par save ho jati hai — har dafa internet ki zaroorat nahi.",
+    "Net band ho to app 7 din tak poori chalti hai (billing, sale, stock — sab). Data device par mehfooz rehta hai.",
+    "7 din se zyada net na ho to billing band ho jayegi (lock) — purana data phir bhi dekh sakte hain. Net aate hi license khud check ho kar billing khul jayegi.",
+    "Sync bhi aisa hi hai — net na ho to data device me rehta hai, net aate hi phone aur PC khud sync ho jate hain.",
+    "License dobara check karni ho to Settings > License me 'License dobara check karein' dabayein."],
+   tip:"Roz ka backup phir bhi lein — backup aap ke data ki hifazat hai, license ka us se koi lena dena nahi."},
   {id:"payments", title:"Payment In / Out aur kharcha — Payments & expenses",
    keywords:"payment in out kharcha expense paisa wasool dena",
    steps:["Payment In: customer se udhaar wasool ho to Payment In dabayein, account chunein, raqam aur method likhein.",
@@ -7344,7 +7624,12 @@ const UX_THEMES = {
   "default": {label:"Default Green", green:"#0e5c3f", dark:"#0a4630", light:"#e7f2ec", xl:"#f2f8f5", amber:"#a86a12", amberL:"#fdf3e3"},
   "deep":    {label:"Deep Green",    green:"#14532d", dark:"#052e16", light:"#dcfce7", xl:"#f0fdf4", amber:"#b45309", amberL:"#fef3c7"},
   "blue":    {label:"Blue",          green:"#1e40af", dark:"#1e3a8a", light:"#dbeafe", xl:"#eff6ff", amber:"#b45309", amberL:"#fef3c7"},
-  "maroon":  {label:"Maroon",        green:"#7f1d1d", dark:"#450a0a", light:"#fee2e2", xl:"#fef2f2", amber:"#92400e", amberL:"#fef3c7"}
+  "maroon":  {label:"Maroon",        green:"#7f1d1d", dark:"#450a0a", light:"#fee2e2", xl:"#fef2f2", amber:"#92400e", amberL:"#fef3c7"},
+  "teal":    {label:"Teal",          green:"#0f766e", dark:"#134e4a", light:"#ccfbf1", xl:"#f0fdfa", amber:"#b45309", amberL:"#fef3c7"},
+  "navy":    {label:"Navy",          green:"#1f3a5f", dark:"#111f30", light:"#d9e4f0", xl:"#f2f6fa", amber:"#b45309", amberL:"#fef3c7"},
+  "slate":   {label:"Slate",         green:"#334155", dark:"#0f172a", light:"#e2e8f0", xl:"#f8fafc", amber:"#a86a12", amberL:"#fdf3e3"},
+  "olive":   {label:"Olive",         green:"#4d7c0f", dark:"#365314", light:"#ecfccb", xl:"#f7fee7", amber:"#92400e", amberL:"#fef3c7"},
+  "coffee":  {label:"Coffee",        green:"#6f4e37", dark:"#3e2a1e", light:"#ede0d4", xl:"#f7f1ea", amber:"#a86a12", amberL:"#fdf3e3"}
 };
 function ux_hexMix(h1, h2, r){
   const p = h => { h = String(h || "").replace("#", ""); if(h.length === 3) h = h.split("").map(c => c + c).join(""); const n = parseInt(h, 16); return isNaN(n) ? [0, 0, 0] : [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
@@ -7433,7 +7718,7 @@ function ux_driveBackup(auto){
   const fname = ux_driveFileName();
   const content = JSON.stringify(backupPayload());
   const done = function(where){
-    DB.settings.lastDriveAt = Date.now(); saveDB(); log("Drive backup taken", where);
+    DB.settings.lastDriveAt = Date.now(); log("Drive backup taken", where); saveDB();
     if(!auto) toast("Drive backup save ho gaya: " + where, "ok");
     try{ if(typeof updateStatusBar === "function") updateStatusBar(); }catch(e){}
     try{ render(); }catch(e){}
@@ -7450,7 +7735,7 @@ function ux_driveBackup(auto){
   }
   /* Web / mobile: file download — user use apne Drive folder me save kare */
   if(!download(fname, content, "application/json")) return Promise.resolve(false);
-  DB.settings.lastDriveAt = Date.now(); saveDB(); log("Drive backup downloaded", fname);
+  DB.settings.lastDriveAt = Date.now(); log("Drive backup downloaded", fname); saveDB();
   if(!auto) toast("Backup download ho gaya — is file ko apne Google Drive folder me save karein.", "ok");
   try{ render(); }catch(e){}
   return Promise.resolve(true);
@@ -7480,8 +7765,8 @@ function ux_driveSettingsHtml(){
    Data maujooda products/sales/purchases se banta hai (category filter).
    Koi naya collection nahi; koi data tabdeel nahi hota (read-only). */
 const UX_REGISTERS = [
-  {id:"pest-stock", cat:"Pesticide", kind:"stock", title:"Pesticide Stock Register", desc:"Maujooda pesticide stock — batch, MFG, expiry ke saath."},
-  {id:"pest-sale",  cat:"Pesticide", kind:"sale",  title:"Pesticide Sale Register",  desc:"Pesticide ki sales — period ke hisab se."},
+  {id:"pest-stock", cat:"Pesticide", kind:"stock", title:"Pesticide Stock Register", desc:"Maujooda pesticide + weedicide stock — batch, MFG, expiry ke saath."},
+  {id:"pest-sale",  cat:"Pesticide", kind:"sale",  title:"Pesticide Sale Register",  desc:"Pesticide + weedicide ki sales — period ke hisab se."},
   {id:"seed-stock", cat:"Seed", kind:"stock", title:"Seed Stock Register", desc:"Maujooda seed stock — batch, MFG, expiry ke saath."},
   {id:"seed-sale",  cat:"Seed", kind:"sale",  title:"Seed Sale Register",  desc:"Seed ki sales — period ke hisab se."},
   {id:"fert-stock", cat:"Fertilizer", kind:"stock", title:"Fertilizer Stock Register", desc:"Maujooda fertilizer stock — batch wise."},
@@ -7498,9 +7783,16 @@ function ux_regCatOfItem(it){
   }
   return p ? (p.category || "") : "";
 }
+/* Register mein category match — Pesticide register mein Weedicide bhi shaamil hai:
+   record/inspection ke liye weedicide bhi pesticide (plant protection) hi hai,
+   dukaan ki category alag honay se register se bahar nahi hona chahiye. */
+function ux_regCatMatch(pcat, cat){
+  if(pcat === cat) return true;
+  return cat === "Pesticide" && pcat === "Weedicide";
+}
 function ux_regStockRows(cat){
   const rows = []; let totQty = 0, totVal = 0, i = 0;
-  (DB.products || []).filter(p => (p.category || "") === cat).forEach(p => {
+  (DB.products || []).filter(p => ux_regCatMatch(p.category || "", cat)).forEach(p => {
     const batches = (p.batches || []).filter(b => (Number(b.qty) || 0) > 0);
     if(batches.length){
       batches.forEach(b => {
@@ -7522,7 +7814,7 @@ function ux_regSaleRows(cat, from, to){
     .sort((a, b) => (a.date || "").localeCompare(b.date || "") || (a.ts || 0) - (b.ts || 0))
     .forEach(s => {
       (s.items || []).forEach(it => {
-        if(ux_regCatOfItem(it) !== cat) return;
+        if(!ux_regCatMatch(ux_regCatOfItem(it), cat)) return;
         let batchNo = "\u2014";
         const p = it.pid && typeof prodById === "function" ? prodById(it.pid) : null;
         if(it.batches && it.batches.length && p){
@@ -7603,6 +7895,7 @@ function ux_regPrint(id){
     + '<table>' + head + body + tot + '</table>'
     + '<div class="sign" style="margin-top:40px"><span>Dealer signature: ______________</span><span style="float:right">Inspector signature: ______________</span></div>', true);
   log("Register printed", d.title + " (" + period + ")");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ux_regOpen(id){ ux_regSel = id; render(); }
 function ux_regBack(){ ux_regSel = ""; render(); }
@@ -7684,12 +7977,12 @@ function ux_loadDemoData(){
 
   // ---- Companies (6) ----
   const cmps = [
-    ["Sona Fertilizers", "national", "Fertilizer", "0300-1112233", "Layyah"],
-    ["FFC", "national", "Fertilizer", "0300-2223344", "Layyah"],
-    ["Engro Fertilizers", "multinational", "Fertilizer", "0300-3334455", "Multan"],
-    ["Agronic Pakistan", "national", "Pesticide", "0300-4445566", "Lahore"],
-    ["Jalandhar Seeds", "national", "Seed", "0300-5556677", "Okara"],
-    ["Agri Friend International", "national", "Micronutrient", "0300-6667788", "Faisalabad"]
+    ["Sona Fertilizers", "national", "fertilizer", "0300-1112233", "Layyah"],
+    ["FFC", "national", "fertilizer", "0300-2223344", "Layyah"],
+    ["Engro Fertilizers", "multinational", "fertilizer", "0300-3334455", "Multan"],
+    ["Agronic Pakistan", "national", "pesticide", "0300-4445566", "Lahore"],
+    ["Jalandhar Seeds", "national", "seed", "0300-5556677", "Okara"],
+    ["Agri Friend International", "national", "other", "0300-6667788", "Faisalabad"]
   ].map(c => ({id:dUid("cmp"), ts:t, name:c[0], type:c[1], category:c[2], phone:c[3], address:c[4], demo:true}));
 
   // ---- Extra warehouse (Shop + Godown seed mein pehle se hain) ----
@@ -7725,9 +8018,9 @@ function ux_loadDemoData(){
     ["Makai Seed", "SEED-MAKAI-BAG", "Seed", 4, "bag", 9800, 10500, 2, "medium", [[6, 9800, 20, 180, "MK-2411", "shop"]]],
     ["Lambda Cyhalothrin 1L", "PES-LAMBDA-1L", "Pesticide", 3, "bottle", 1450, 1800, 5, "high", [[30, 1450, 8, 20, "LM-2501", "shop"]]],
     ["Bifenthrin 10EC 1L", "PES-BIFEN-1L", "Pesticide", 3, "bottle", 1650, 2100, 5, "medium", [[22, 1650, 8, 120, "BF-2501", "shop"]]],
-    ["Glyphosate 1L", "PES-GLYPHO-1L", "Pesticide", 3, "bottle", 950, 1250, 5, "medium", [[14, 950, 8, 12, "GL-2501", "shop"]]],
-    ["Pendimethalin 1L", "PES-PENDI-1L", "Pesticide", 3, "bottle", 2100, 2600, 10, "low", [[9, 2100, 35, 90, "PD-2410", "shop"]]],
-    ["Paraquat 1L", "PES-PARAQ-1L", "Pesticide", 3, "bottle", 1350, 1700, 5, "low", [[4, 1350, 35, 80, "PQ-2410", "shop"]]],
+    ["Glyphosate 1L", "PES-GLYPHO-1L", "Weedicide", 3, "bottle", 950, 1250, 5, "medium", [[14, 950, 8, 12, "GL-2501", "shop"]]],
+    ["Pendimethalin 1L", "PES-PENDI-1L", "Weedicide", 3, "bottle", 2100, 2600, 10, "low", [[9, 2100, 35, 90, "PD-2410", "shop"]]],
+    ["Paraquat 1L", "PES-PARAQ-1L", "Weedicide", 3, "bottle", 1350, 1700, 5, "low", [[4, 1350, 35, 80, "PQ-2410", "shop"]]],
     ["Imidacloprid 500ml", "PES-IMIDA-500", "Pesticide", 3, "bottle", 850, 1100, 5, "medium", [[18, 850, 35, 150, "IM-2410", "shop"]]],
     ["Sulphur 80% 1kg", "MIC-SULPHUR-1KG", "Micronutrient", 5, "packet", 650, 850, 5, "low", [[3, 650, 22, -5, "SF-2411", "shop"]]],
     ["Zinc Sulphate 5kg", "MIC-ZINC-5KG", "Micronutrient", 5, "bag", 1800, 2200, 3, "medium", [[11, 1800, 22, 60, "ZN-2411", "shop"]]],
@@ -7796,11 +8089,15 @@ function ux_loadDemoData(){
     const discPct = o.discPct || 0;
     const disc = (o.discount || 0) + Math.round(sub * discPct / 100);
     const total = Math.max(0, sub - disc);
-    const paid = Math.min(total, o.paid || 0);
-    const method = o.method || (paid >= total ? "cash" : "credit");
+    const rawPaid = Math.min(total, o.paid || 0);
+    const method = o.method || (rawPaid >= total ? "cash" : "credit");
+    /* Split sale hamesha poori paid hoti hai (cash hissa + bank hissa = total);
+       def ki `paid` cash hissa hai — due kabhi 0 se zyada nahi hona chahiye. */
+    const paid = method === "split" ? total : rawPaid;
+    const cashPaid = method === "cash" ? paid : (method === "split" ? rawPaid : 0);
     const c = (sd[1] === null || sd[1] === undefined) ? null : cuss[sd[1]];
     sSeq++;
-    return {id:dUid("sale"), no:invNo(ds), date:ds, ts:T(sd[0], 9 + (sSeq % 9), (sSeq * 7) % 55), customerId:c ? c.id : null, customerName:c ? c.name : "Walk-in", walkin:!c, walkinPhone:"", items:its, subtotal:sub, discount:disc, discPct:discPct, total:total, paid:paid, due:total - paid, cashPaid:(method === "cash" || method === "split") ? paid : 0, method:method, by:"admin", cashier:o.cashier || "Bilal Ahmed", demo:true};
+    return {id:dUid("sale"), no:invNo(ds), date:ds, ts:T(sd[0], 9 + (sSeq % 9), (sSeq * 7) % 55), customerId:c ? c.id : null, customerName:c ? c.name : "Walk-in", walkin:!c, walkinPhone:"", items:its, subtotal:sub, discount:disc, discPct:discPct, total:total, paid:paid, due:total - paid, cashPaid:cashPaid, method:method, by:"admin", cashier:o.cashier || "Bilal Ahmed", demo:true};
   });
 
   // ---- Purchases (12) — received / partial / ordered mix ----
@@ -8031,6 +8328,7 @@ function ux_supFiltered(list){
       if(ux_supBal === "advance" && !(b < 0)) return false;
       if(ux_supBal === "clear" && b !== 0) return false;
     }
+    if(ux_supQ && ((s.name || "") + " " + (s.phone || "") + " " + (s.village || "") + " " + (s.address || "")).toLowerCase().indexOf(ux_supQ.toLowerCase()) < 0) return false;
     return true;
   });
 }
@@ -8039,14 +8337,16 @@ function ux_supSetFilter(kind, val){
   else if(kind === "bal") ux_supBal = val;
   render();
 }
-function ux_supClearFilters(){ ux_supArea = "all"; ux_supBal = "all"; render(); }
+function ux_supSearch(el){ const pos = el.selectionStart; ux_supQ = el.value; render(); keepSearchFocus("sup-search", pos); }
+function ux_supClearFilters(){ ux_supArea = "all"; ux_supBal = "all"; ux_supQ = ""; render(); }
 function ux_supFilterRow(){
   const areas = ux_supAreaCounts();
   const n = DB.suppliers.length;
   const nBal = k => DB.suppliers.filter(s => { const b = supBalance(s); return k === "due" ? b > 0 : k === "advance" ? b < 0 : b === 0; }).length;
   const areaOpts = Object.keys(areas).sort().map(v => '<option value="' + esc(v) + '"' + (ux_supArea === v ? " selected" : "") + '>' + esc(v) + ' (' + areas[v] + ')</option>').join("");
-  const any = ux_supArea !== "all" || ux_supBal !== "all";
+  const any = ux_supArea !== "all" || ux_supBal !== "all" || ux_supQ !== "";
   return '<div class="card mb"><div class="toolbar" style="margin-bottom:0">'
+    + '<input class="grow" id="sup-search" placeholder="Search name / phone / village..." value="' + esc(ux_supQ) + '" oninput="ux_supSearch(this)" autocomplete="off">'
     + '<label style="margin:0">Area:</label><select style="max-width:220px" onchange="ux_supSetFilter(\'area\',this.value)"><option value="all">Sab areas (' + n + ')</option>' + areaOpts + '</select>'
     + '<label style="margin:0">Balance:</label><select style="max-width:220px" onchange="ux_supSetFilter(\'bal\',this.value)"><option value="all">Sab (' + n + ')</option><option value="due"' + (ux_supBal === "due" ? " selected" : "") + '>Dena hai (' + nBal("due") + ')</option><option value="advance"' + (ux_supBal === "advance" ? " selected" : "") + '>Advance (' + nBal("advance") + ')</option><option value="clear"' + (ux_supBal === "clear" ? " selected" : "") + '>Clear (' + nBal("clear") + ')</option></select>'
     + (any ? '<button class="btn btn-ghost btn-sm" onclick="ux_supClearFilters()">Clear filters</button>' : "")
@@ -8056,7 +8356,6 @@ function ux_supFilterRow(){
 /* ---------------- boot ---------------- */
 window.addEventListener("DOMContentLoaded", ()=>{
   loadDB(); applySettings();
-  // License gate (Phase 4): key na ho ya revoke ho to activation screen — pehle kuch nahi.
   if(typeof License!=="undefined"){
     var _ls = License.getStatus();
     if(_ls.state==="setup" || _ls.state==="revoked"){ License.showActivationScreen(_ls.state); return; }
@@ -8082,24 +8381,17 @@ function bootAfterLicense(){
     const sn=document.getElementById("su-name"); if(sn) sn.focus();
   }
   try{ startAutoSync(); }catch(e){}
-  // dialog sirf Save/Cancel/Cross button se band ho — side click par data zaya nahi hoga
-  try{
-    const su=sessionStorage.getItem("pos_user");
-    if(su && DB.settings.setupDone){
-      const _restored=JSON.parse(su);
-      const _u=_restored && _restored.userId ? Users.findById(_restored.userId) : null;
-      // Purana (PIN-era) session ya deactivate/demote hua user → dobara login
-      if(_u && _u.active && _u.role===_restored.role){
-        session=_restored;
-        session.permissions = (_u.role==="admin"? Users.allPerms() : (_u.permissions||Users.defaultStaffPerms()));
-        document.getElementById("login-screen").classList.add("hidden");
-        document.getElementById("app").classList.remove("hidden");
-        document.getElementById("side-user").textContent="Logged in: "+(session.name||"")+" ("+(session.role==="admin"?"Admin":"Staff")+")";
-        document.body.classList.toggle("staff", session.role!=="admin");
-        buildNav(); vHist=[]; vHistI=-1; go("dashboard"); checkBackupBanner();
-      } else { try{ sessionStorage.removeItem("pos_user"); }catch(e2){} }
-    }
-  }catch(e){}
+  /* Har boot par login page — band karke dobara kholo to hamesha login karna hoga.
+     Auto-restore hata diya (22 Nov 2026): desktop WebView sessionStorage ko restart
+     ke baad bhi zinda rakhta tha, is liye app khud hi — kabhi ghalat (staff) role
+     ke saath — khul jata tha. Purani version ki bachi hui session bhi saaf kar dein.
+     Login screen khud dikhani zaroori hai: HTML mein #login-screen pehle se hidden
+     aur #app pehle se visible hai, is liye baghair is ke boot par khaali app dikhta. */
+  try{ sessionStorage.removeItem("pos_user"); }catch(e){}
+  if(DB.settings.setupDone){
+    document.getElementById("login-screen").classList.remove("hidden");
+    document.getElementById("app").classList.add("hidden");
+  }
   const lu=document.getElementById("login-user"); if(lu) lu.focus();
   tickClock();
   /* Auto-lock: 20 minute koi activity na ho to logout (khula bill Parked me save) */

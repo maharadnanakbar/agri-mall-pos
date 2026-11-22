@@ -137,6 +137,7 @@ function ac_openCheque(id) {
   setTimeout(() => { const el = document.getElementById("ac-cq-amt"); if (el) el.focus(); }, 100);
 }
 function ac_saveCheque() {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin cheque entry kar sakta hai.", "err"); return; }
   const partyId = document.getElementById("ac-cq-party").value;
   const bank = document.getElementById("ac-cq-bank").value.trim();
@@ -159,7 +160,7 @@ function ac_saveCheque() {
     ch.issueDate = issueDate; ch.dueDate = dueDate; ch.note = note; ch.direction = direction;
     ch.ts = Date.now();
     const p = DB.payments.find(x => x.id === ch.linkedPaymentId);
-    if (p) { p.amount = amount; p.date = issueDate; p.accountId = partyId; p.accountName = ch.partyName; p.ref = "Cheque " + chequeNo + " (" + bank + ")"; p.ts = Date.now(); }
+    if (p) { p.amount = amount; p.date = issueDate; p.accountId = partyId; p.accountName = ch.partyName; p.ref = "Cheque " + chequeNo + " (" + bank + ")"; p.ts = Date.now(); p.type = direction; p.kind = partyType; p.purpose = direction === "in" ? "Cheque received (pending clear)" : "Cheque issued (pending clear)"; }
     log("Cheque updated", chequeNo + " " + fmt(amount) + " • " + ch.partyName);
     saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Cheque update ho gaya.", "ok");
     ac_chequeEditId = null;
@@ -174,6 +175,7 @@ function ac_saveCheque() {
   saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Cheque save ho gaya (pending). Linked receipt: " + p.no, "ok");
 }
 function ac_clearCheque(id) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin cheque clear kar sakta hai.", "err"); return; }
   const ch = ac_cheques().find(c => c.id === id);
   if (!ch || ch.status !== "pending") return;
@@ -184,6 +186,7 @@ function ac_clearCheque(id) {
   saveDB(); maybeAutoBackup(); render(); toast("Cheque clear ho gaya — raqam bank me aa gayi.", "ok");
 }
 function ac_reverseCheque(id, status, verb) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin ye kar sakta hai.", "err"); return; }
   const ch = ac_cheques().find(c => c.id === id);
   if (!ch || ch.status !== "pending") return;
@@ -197,6 +200,7 @@ function ac_reverseCheque(id, status, verb) {
 function ac_bounceCheque(id) { ac_reverseCheque(id, "bounced", "BOUNCE"); }
 function ac_returnCheque(id) { ac_reverseCheque(id, "returned", "RETURN (wapis)"); }
 function ac_delCheque(id) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin delete kar sakta hai.", "err"); return; }
   const i = ac_cheques().findIndex(c => c.id === id);
   if (i < 0) return;
@@ -263,6 +267,7 @@ function ac_printCheques() {
     ac_tblHead([{ t: "Due Date" }, { t: "Party" }, { t: "Bank / Cheque No" }, { t: "Dir" }, { t: "Amount", num: true }, { t: "Status" }]) + rows + "</table>" +
     "<p>Total pending: <b>" + fmt(ac_sum(list.filter(c => c.status === "pending"), c => c.amount)) + "</b></p>");
   log("Cheque register printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -298,6 +303,7 @@ function ac_openJournal(id) {
   setTimeout(() => { const el = document.getElementById("ac-jr-amt"); if (el) el.focus(); }, 100);
 }
 function ac_saveJournal() {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin journal entry kar sakta hai.", "err"); return; }
   const from = document.getElementById("ac-jr-from").value;
   const to = document.getElementById("ac-jr-to").value;
@@ -322,6 +328,7 @@ function ac_saveJournal() {
   saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Journal entry save ho gayi.", "ok");
 }
 function ac_delJournal(id) {
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin delete kar sakta hai.", "err"); return; }
   const i = ac_journals().findIndex(x => x.id === id);
   if (i < 0) return;
@@ -369,6 +376,7 @@ function ac_printJournals() {
   ac_print("Journal Entries", "JOURNAL / GENERAL VOUCHERS",
     ac_tblHead([{ t: "Date" }, { t: "From" }, { t: "To" }, { t: "Note" }, { t: "Amount", num: true }]) + rows + "</table>");
   log("Journal list printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -382,7 +390,7 @@ function ac_cashAsOf(date) {
   let c = Number(DB.settings.openingCash) || 0;
   DB.sales.forEach(s => { if ((s.date || "") <= date) c += Number(s.cashPaid) || 0; });
   DB.payments.forEach(p => { if ((p.date || "") > date || p.method !== "cash" || p.status === "pending") return; c += p.type === "in" ? Number(p.amount) || 0 : -(Number(p.amount) || 0); });
-  DB.purchases.forEach(p => { if ((p.date || "") <= date) c -= Number(p.advance) || 0; });
+  DB.purchases.forEach(p => { if ((p.date || "") <= date && (p.advMethod || "cash") === "cash") c -= Number(p.advance) || 0; });
   ac_journals().forEach(j => { if ((j.date || "") > date) return; if (j.toAccountId === "CASH") c += Number(j.amount) || 0; if (j.fromAccountId === "CASH") c -= Number(j.amount) || 0; });
   return Math.round(c);
 }
@@ -391,7 +399,7 @@ function ac_cashBookData(date) {
   const rows = [];
   DB.sales.filter(s => s.date === date && Number(s.cashPaid) > 0).forEach(s => rows.push({ ts: s.ts, kind: "sale", ref: s.no, d: "Cash sale — " + (s.customerName || "Walk-in"), inn: Number(s.cashPaid) || 0, out: 0, id: s.id }));
   DB.payments.filter(p => p.date === date && p.method === "cash" && p.status !== "pending").forEach(p => rows.push({ ts: p.ts, kind: "payment", ref: p.no, d: (p.type === "in" ? "Payment received — " : "Payment paid — ") + (p.accountName || "—") + (p.category ? " • " + p.category : "") + (p.purpose ? " — " + p.purpose : ""), inn: p.type === "in" ? Number(p.amount) || 0 : 0, out: p.type === "out" ? Number(p.amount) || 0 : 0, id: p.id }));
-  DB.purchases.filter(p => p.date === date && Number(p.advance) > 0).forEach(p => rows.push({ ts: p.ts, kind: "purchase", ref: p.invoiceRef || "", d: "Purchase advance — " + (p.supplier || ""), inn: 0, out: Number(p.advance) || 0, id: p.id }));
+  DB.purchases.filter(p => p.date === date && Number(p.advance) > 0 && (p.advMethod || "cash") === "cash").forEach(p => rows.push({ ts: p.ts, kind: "purchase", ref: p.invoiceRef || "", d: "Purchase advance — " + (p.supplier || ""), inn: 0, out: Number(p.advance) || 0, id: p.id }));
   ac_journals().filter(j => j.date === date && (j.fromAccountId === "CASH" || j.toAccountId === "CASH")).forEach(j => rows.push({ ts: j.ts, kind: "journal", ref: "", d: "Journal — " + ac_partyName(j.fromAccountId) + " → " + ac_partyName(j.toAccountId) + (j.note ? " (" + j.note + ")" : ""), inn: j.toAccountId === "CASH" ? Number(j.amount) || 0 : 0, out: j.fromAccountId === "CASH" ? Number(j.amount) || 0 : 0, id: j.id }));
   rows.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const inT = ac_sum(rows, r => r.inn), outT = ac_sum(rows, r => r.out);
@@ -437,6 +445,7 @@ function ac_printCashBook() {
     "<p>Opening Cash: <b>" + fmt(d.opening) + "</b> &nbsp; Cash In: <b>" + fmt(d.inTotal) + "</b> &nbsp; Cash Out: <b>" + fmt(d.outTotal) + "</b> &nbsp; Closing Cash: <b>" + fmt(d.closing) + "</b></p>" +
     ac_tblHead([{ t: "Detail" }, { t: "Cash In", num: true }, { t: "Cash Out", num: true }, { t: "Balance", num: true }]) + rows + "</table>");
   log("Cash book printed", d.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -499,6 +508,7 @@ function ac_printDayBook() {
     "<p>Cash/Bank Sale: <b>" + fmt(d.cashSale) + "</b> &nbsp; Credit Sale: <b>" + fmt(d.creditSale) + "</b> &nbsp; Purchase: <b>" + fmt(d.purchaseTotal) + "</b> &nbsp; Payments In: <b>" + fmt(d.payIn) + "</b> &nbsp; Payments Out: <b>" + fmt(d.payOut) + "</b> &nbsp; Closing Cash: <b>" + fmt(d.closingCash) + "</b></p>" +
     ac_tblHead([{ t: "Type" }, { t: "Detail" }, { t: "Ref" }, { t: "Amount", num: true }]) + rows + "</table>");
   log("Day book printed", d.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -524,7 +534,7 @@ function ac_custBalanceAsOf(c, date) {
 function ac_supBalanceAsOf(s, date) {
   let b = Number(s.opening) || 0; if (s.openingDir === "advance") b = -b;
   DB.purchases.forEach(o => { if ((o.date || "") <= date && (o.supplier || "").toLowerCase() === (s.name || "").toLowerCase()) b += (Number(o.total) || 0) - (Number(o.advance) || 0); });
-  supPayments(s).forEach(p => { if ((p.date || "") <= date) b -= (Number(p.amount) || 0); });
+  supPayments(s).forEach(p => { if ((p.date || "") <= date) b += p.type === "in" ? (Number(p.amount) || 0) : -(Number(p.amount) || 0); });
   ac_journals().forEach(j => { if ((j.date || "") > date) return; if (j.fromAccountId === s.id) b -= (Number(j.amount) || 0); if (j.toAccountId === s.id) b += (Number(j.amount) || 0); });
   return Math.round(b);
 }
@@ -638,6 +648,7 @@ function ac_printTrial() {
     "<tr><td><b>Total</b></td><td style=\"text-align:right\"><b>" + fmt(tb.totalD) + "</b></td><td><b>Total</b></td><td style=\"text-align:right\"><b>" + fmt(tb.totalC) + "</b></td></tr></table>" +
     "<p>" + (tb.balanced ? "✓ Balanced" : "Difference: " + fmt(tb.totalD - tb.totalC)) + "</p>");
   log("Trial balance printed", tb.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ac_vBalanceSheet() {
   const bs = ac_balanceSheet(ac_bsDate);
@@ -673,6 +684,7 @@ function ac_printBalanceSheet() {
     ac_tblHead([{ t: "Assets" }, { t: "Amount", num: true }, { t: "Liabilities & Equity" }, { t: "Amount", num: true }]) + body +
     "<tr><td><b>Total Assets</b></td><td style=\"text-align:right\"><b>" + fmt(bs.totalA) + "</b></td><td><b>Total Liab. + Equity</b></td><td style=\"text-align:right\"><b>" + fmt(bs.totalL + bs.equity) + "</b></td></tr></table>");
   log("Balance sheet printed", bs.date);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ac_vPL() {
   const pl = ac_plData(ac_plFrom, ac_plTo);
@@ -690,7 +702,6 @@ function ac_vPL() {
     "<table class=\"tbl\"><tr><th></th><th class=\"num\">Amount</th></tr>" +
     "<tr><td>Sales (total)</td><td class=\"num\">" + maskAmt(fmt(pl.salesTotal)) + "</td></tr>" +
     "<tr><td>Less: Cost of Goods Sold (COGS)</td><td class=\"num\">(" + maskAmt(fmt(pl.cogs)) + ")</td></tr>" +
-    "<tr><td>Less: Discounts given</td><td class=\"num\">(" + maskAmt(fmt(pl.disc)) + ")</td></tr>" +
     "<tr><td><b>Gross Profit</b></td><td class=\"num\"><b>" + maskAmt(fmt(pl.gross)) + "</b></td></tr>" +
     "<tr><td>Add: Other income (unlinked receipts)</td><td class=\"num\">" + maskAmt(fmt(pl.otherIncome)) + "</td></tr>" +
     "<tr><td>Less: Shop expenses</td><td class=\"num\">(" + maskAmt(fmt(pl.shopExp)) + ")</td></tr>" +
@@ -703,13 +714,13 @@ function ac_printPL() {
   ac_print("Profit & Loss", "PROFIT & LOSS — " + fmtDate(pl.from) + " to " + fmtDate(pl.to),
     "<table><tr><td>Sales (" + pl.bills + " invoices)</td><td style=\"text-align:right\">" + fmt(pl.salesTotal) + "</td></tr>" +
     "<tr><td>Less: Cost of Goods Sold</td><td style=\"text-align:right\">(" + fmt(pl.cogs) + ")</td></tr>" +
-    "<tr><td>Less: Discounts given</td><td style=\"text-align:right\">(" + fmt(pl.disc) + ")</td></tr>" +
     "<tr><td><b>Gross Profit</b></td><td style=\"text-align:right\"><b>" + fmt(pl.gross) + "</b></td></tr>" +
     "<tr><td>Add: Other income</td><td style=\"text-align:right\">" + fmt(pl.otherIncome) + "</td></tr>" +
     "<tr><td>Less: Shop expenses</td><td style=\"text-align:right\">(" + fmt(pl.shopExp) + ")</td></tr>" +
     "<tr><td><b>Net Profit / (Loss)</b></td><td style=\"text-align:right\"><b>" + fmt(pl.net) + "</b></td></tr>" +
     "<tr><td>Home expenses (drawings)</td><td style=\"text-align:right\">" + fmt(pl.homeExp) + "</td></tr></table>");
   log("P&L printed", pl.from + " to " + pl.to);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -795,6 +806,7 @@ function ac_printProfitSheet() {
     rows.map(r => "<tr><td>" + esc(r.name || r.key) + "</td><td style=\"text-align:right\">" + fmt(r.sales) + "</td><td style=\"text-align:right\">" + fmt(r.cogs) + "</td><td style=\"text-align:right\"><b>" + fmt(r.profit) + "</b></td><td style=\"text-align:right\">" + r.margin + "%</td></tr>").join("") + "</table>";
   ac_print("Profit Sheets", "PROFIT SHEETS — " + fmtDate(ac_psFrom) + " to " + fmtDate(ac_psTo), sec("Profit by Company", g.byCompany) + sec("Profit by Category", g.byCategory) + sec("Profit by Party", g.byParty));
   log("Profit sheets printed", ac_psFrom + " to " + ac_psTo);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -828,8 +840,19 @@ function ac_areaLedgerData() {
   else list.sort((a, b) => a.name.localeCompare(b.name));
   const groups = {};
   list.forEach(r => { (groups[r.area] = groups[r.area] || []).push(r); });
-  const gList = Object.keys(groups).map(a => ({ area: a, rows: groups[a], total: groups[a].reduce((x, r) => x + r.balance, 0) })).sort((a, b) => b.total - a.total);
-  return { groups: gList, total: list.reduce((x, r) => x + r.balance, 0), count: list.length, areas: areas };
+  /* Har area ke alag totals: receivable (customers se lena) aur payable
+     (suppliers ko dena) kabhi ek "total" me nahi milaye jate — wo do alag
+     cheezein hain. Net = receivable − payable, sirf "Net" label ke saath.
+     `total` (sab balances ka sum) sirf sort key ke liye rehta hai. */
+  const gList = Object.keys(groups).map(a => {
+    const rs = groups[a];
+    const recv = rs.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
+    const pay = rs.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
+    return { area: a, rows: rs, total: rs.reduce((x, r) => x + r.balance, 0), recv: recv, pay: pay, net: recv - pay };
+  }).sort((a, b) => b.total - a.total);
+  const recvTotal = list.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
+  const payTotal = list.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
+  return { groups: gList, total: list.reduce((x, r) => x + r.balance, 0), recv: recvTotal, pay: payTotal, net: recvTotal - payTotal, count: list.length, areas: areas };
 }
 function ac_areaSearch(el) { const pos = el.selectionStart; ac_areaQ = el.value; render(); keepSearchFocus("ac-area-search", pos); }
 function ac_vAreaLedger() {
@@ -837,7 +860,7 @@ function ac_vAreaLedger() {
   const recvTotal = ac_sum(DB.customers, c => Math.max(0, custBalance(c)));
   const payTotal = ac_sum(DB.suppliers, s => Math.max(0, supBalance(s)));
   const sections = d.groups.map(g =>
-    "<div class=\"card mt\"><div class=\"toolbar\"><b>📍 " + esc(g.area) + "</b><span class=\"small\">" + g.rows.length + " parties</span><span style=\"flex:1\"></span><span>Area total: <b>" + maskAmt(fmt(g.total)) + "</b></span></div>" +
+    "<div class=\"card mt\"><div class=\"toolbar\"><b>📍 " + esc(g.area) + "</b><span class=\"small\">" + g.rows.length + " parties</span><span style=\"flex:1\"></span><span class=\"small\">Receivable: <b>" + maskAmt(fmt(g.recv)) + "</b> · Payable: <b>" + maskAmt(fmt(g.pay)) + "</b> · Net: <b>" + maskAmt(fmt(g.net)) + "</b></span></div>" +
     "<table class=\"tbl\"><tr><th>Party</th><th>Type</th><th>Last Entry</th><th class=\"num\">Balance</th></tr>" +
     g.rows.map(r => "<tr><td>" + accLink(r.id, r.name) + "</td><td>" + (r.type === "customer" ? "<span class=\"badge b-blue\">Customer</span>" : "<span class=\"badge b-amber\">Supplier</span>") + "</td><td>" + (r.last ? fmtDateTime(r.last) : "—") + "</td><td class=\"num\"><b style=\"color:" + (r.balance > 0 ? "var(--red)" : r.balance < 0 ? "var(--green)" : "inherit") + "\">" + maskAmt(fmt(r.balance)) + "</b></td></tr>").join("") + "</table></div>").join("");
   return "<div class=\"card mb\"><div class=\"toolbar\"><b>Area Ledger</b>" +
@@ -849,15 +872,16 @@ function ac_vAreaLedger() {
     "<button class=\"btn btn-blue btn-sm\" onclick=\"ac_printAreaLedger()\">🖨 Print</button></div>" +
     "<div class=\"grid3\"><div class=\"stat blue\"><div class=\"lbl\">Receivable (customers)</div><div class=\"val\">" + maskAmt(fmt(recvTotal)) + "</div><div class=\"sub\">customers se lena hai</div></div>" +
     "<div class=\"stat amber\"><div class=\"lbl\">Payable (suppliers)</div><div class=\"val\">" + maskAmt(fmt(payTotal)) + "</div><div class=\"sub\">suppliers ko dena hai</div></div>" +
-    "<div class=\"stat\"><div class=\"lbl\">Shown</div><div class=\"val\">" + d.count + " parties</div><div class=\"sub\">filtered total " + maskAmt(fmt(d.total)) + "</div></div></div></div>" +
+    "<div class=\"stat\"><div class=\"lbl\">Shown</div><div class=\"val\">" + d.count + " parties</div><div class=\"sub\">filtered Net " + maskAmt(fmt(d.net)) + " (recv " + maskAmt(fmt(d.recv)) + " − pay " + maskAmt(fmt(d.pay)) + ")</div></div></div></div>" +
     (d.groups.length ? sections : "<div class=\"card\"><div class=\"empty\"><div class=\"big\">📍</div>No parties match these filters.</div></div>");
 }
 function ac_printAreaLedger() {
   const d = ac_areaLedgerData();
-  const secs = d.groups.map(g => "<h3>" + esc(g.area) + " — total " + fmt(g.total) + "</h3>" + ac_tblHead([{ t: "Party" }, { t: "Type" }, { t: "Last Entry" }, { t: "Balance", num: true }]) +
+  const secs = d.groups.map(g => "<h3>" + esc(g.area) + " — Receivable " + fmt(g.recv) + " · Payable " + fmt(g.pay) + " · Net " + fmt(g.net) + "</h3>" + ac_tblHead([{ t: "Party" }, { t: "Type" }, { t: "Last Entry" }, { t: "Balance", num: true }]) +
     g.rows.map(r => "<tr><td>" + esc(r.name) + "</td><td>" + r.type + "</td><td>" + (r.last ? fmtDateTime(r.last) : "—") + "</td><td style=\"text-align:right\"><b>" + fmt(r.balance) + "</b></td></tr>").join("") + "</table>").join("");
   ac_print("Area Ledger", "AREA LEDGER — " + fmtDate(todayStr()), secs);
   log("Area ledger printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 function ac_payRecvData() {
   let rows = [];
@@ -905,6 +929,7 @@ function ac_printPayRecv() {
   ac_print(title + " Report", title + " — " + fmtDate(todayStr()) + " — Total " + fmt(d.total),
     ac_tblHead([{ t: "Party" }, { t: "Area" }, { t: "Account Type" }, { t: "Balance", num: true }]) + rows + "</table>");
   log(title + " report printed", "");
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================
@@ -949,6 +974,7 @@ function ac_printProfitAnalysis() {
     "<p>Sales: <b>" + fmt(pl.salesTotal) + "</b> &nbsp; COGS: <b>" + fmt(pl.cogs) + "</b> &nbsp; Gross Profit: <b>" + fmt(pl.gross) + "</b> &nbsp; Net Profit: <b>" + fmt(pl.net) + "</b></p>" +
     sec("Profit by Category", d.byCategory, r => r.key) + sec("Profit by Company", d.byCompany, r => r.key) + sec("Profit by Product", d.byProduct, r => r.name));
   log("Profit analysis printed", ac_paFrom + " to " + ac_paTo);
+  saveDB(); // print log persist karein — warna log() sirf memory me rehta hai
 }
 
 /* =====================================================================

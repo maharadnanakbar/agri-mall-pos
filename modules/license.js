@@ -137,14 +137,14 @@ var License = (function(){
   }
 
   /* ---------- server calls (same POST pattern as sheet sync) ---------- */
-  function callApi(action, body){
+  function callApi(action, body, timeoutMs){
     var payload = { action: action };
     for(var k in body) payload[k] = body[k];
     var ctl = null, timer = null;
     try{
       if(typeof AbortController !== "undefined"){
         ctl = new AbortController();
-        timer = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, 20000);
+        timer = setTimeout(function(){ try{ ctl.abort(); }catch(e){} }, timeoutMs || 20000);
       }
     }catch(e){}
     return fetch(LICENSE_ENDPOINT, {
@@ -363,6 +363,7 @@ var License = (function(){
     updateBanner:updateBanner, showActivationScreen:showActivationScreen,
     hideActivationScreen:hideActivationScreen, onActivateClick:onActivateClick,
     machineId:machineId, endpoint:endpoint, endpointConfigured:endpointConfigured,
+    callApi:callApi,
     normalizeKey:normalizeKey, formatValid:formatValid, checksumValid:checksumValid,
     keyValid:keyValid, checksumFor:checksumFor
   };

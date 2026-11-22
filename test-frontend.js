@@ -71,6 +71,57 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     await wait(400);
     ok('admin login sets session with name', window.eval('session && session.role') === 'admin' && window.eval('session && session.name') === 'Admin');
 
+    // v1.3.0: band karke dobara kholo to hamesha LOGIN page — koi auto-restore nahi
+    // (22 Nov 2026: desktop WebView sessionStorage ko restart ke baad bhi zinda
+    // rakhta tha, is liye app khud hi kabhi ghalat role se khul jata tha.)
+    try {
+      const bootHtml = fs.readFileSync(path.join(__dirname, 'src', 'index.html'), 'utf-8');
+      const adminUser = DBget().users.find(u => u.role === 'admin');
+      const snap = JSON.parse(JSON.stringify(DBget()));
+      snap.settings.setupDone = true; // warna doosri boot setup screen dikhaye gi
+      const dbJson = JSON.stringify(snap);
+      const dom2 = new JSDOM(bootHtml, {url:'http://localhost/', runScripts:'dangerously', pretendToBeVisual:true,
+        beforeParse(w){
+          w.localStorage.setItem('agrimall_pos_v1', dbJson);
+          // purani (v1.2.0) admin session — boot ko is se auto-login NAHI karna chahiye
+          w.sessionStorage.setItem('pos_user', JSON.stringify({userId:adminUser.id, username:'admin', name:'Admin', role:'admin', permissions:{}, at:Date.now()}));
+          w.confirm = () => true; w.print = () => {};
+          if (!w.fetch) w.fetch = () => Promise.reject(new Error('offline-test'));
+          if (!w.matchMedia) w.matchMedia = () => ({ matches: false, addListener() {}, removeListener() {} });
+        }});
+      const w2 = dom2.window, d2 = w2.document;
+      await wait(3000);
+      ok('v1.3.0 stale-session boot shows login screen, not dashboard',
+        !d2.getElementById('login-screen').classList.contains('hidden') && d2.getElementById('app').classList.contains('hidden'));
+      ok('v1.3.0 stale-session boot clears pos_user', w2.sessionStorage.getItem('pos_user') === null);
+      d2.getElementById('login-user').value = 'admin';
+      d2.getElementById('login-pass').value = '1234';
+      w2.doLogin();
+      await wait(500);
+      ok('v1.3.0 login works after stale-session boot', w2.eval('session && session.role') === 'admin');
+      ok('v1.3.0 login does not persist pos_user', w2.sessionStorage.getItem('pos_user') === null);
+      dom2.window.close();
+    } catch (e2) { ok('v1.3.0 no-restore boot tests: ' + e2.message, false); }
+
+    // v1.3.0: user-defined product categories (add/delete, stock guard)
+    try {
+      window.eval(`DB.settings.customCategories = [];`);
+      ok('v1.3.0 catAdd adds a custom category', window.catAdd('Test Herbs') === true && window.catAll().indexOf('Test Herbs') >= 0);
+      ok('v1.3.0 catOptions offers the custom category', window.catOptions('').indexOf('Test Herbs') >= 0);
+      ok('v1.3.0 catAdd rejects duplicate (case-insensitive)', window.catAdd('test herbs') === false);
+      ok('v1.3.0 catAdd rejects empty name', window.catAdd('   ') === false);
+      ok('v1.3.0 catAdd rejects reserved name', window.catAdd('General') === false);
+      ok('v1.3.0 catDel blocks standard category', window.catDel('Pesticide') === false && window.catAll().indexOf('Pesticide') >= 0);
+      window.eval(`DB.products.push({id:'prd-cat-test',name:'Test Herb Product',sku:'TH-1',category:'Test Herbs',manufacturer:'',unit:'bottle',cost:100,price:150,stock:5,batches:[],alertQty:1,active:true,ts:Date.now()});`);
+      ok('v1.3.0 catDel blocks category with stock', window.catDel('Test Herbs') === false && window.catAll().indexOf('Test Herbs') >= 0);
+      ok('v1.3.0 category card shows product count for stocked category',
+        window.cat_settingsHtml().indexOf('Test Herbs') >= 0 && window.cat_settingsHtml().indexOf('(1 product)') >= 0);
+      window.eval(`DB.products = DB.products.filter(p => p.id !== 'prd-cat-test');`);
+      ok('v1.3.0 catDel allows empty custom category', window.catDel('Test Herbs') === true && window.catAll().indexOf('Test Herbs') < 0);
+      ok('v1.3.0 settings page has categories card', window.vSettings().indexOf('cat-settings-card') >= 0);
+      window.eval(`DB.settings.customCategories = [];`);
+    } catch (e2) { ok('v1.3.0 category tests: ' + e2.message, false); }
+
     // SaaS clean seed: test fixtures (fresh install has no data)
     window.eval(`DB.products.push({id:'prd-test-losan',name:'LOSAN SP',sku:'LOSAN-1',category:'Seed',manufacturer:'Test Seeds',unit:'kg',cost:1388,price:1500,stock:10,batches:[{bid:'b1',qty:10,cost:1388,expiry:'2027-12-31',origQty:10}],alertQty:5,active:true,ts:Date.now()});
     DB.products.push({id:'prd-test-pest',name:'TEST PESTICIDE 1L',sku:'PEST-1',category:'Pesticide',manufacturer:'Test Agro',unit:'bottle',cost:500,price:800,stock:20,batches:[{bid:'b2',qty:20,cost:500,expiry:'2027-06-30',origQty:20}],alertQty:5,active:true,ts:Date.now()});
@@ -198,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.2: dynamic statusbar version
-    ok('statusbar shows v1.2.0-desktop', html.indexOf('v1.2.0-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.0-desktop', html.indexOf('v1.3.0-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -230,6 +281,14 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     } catch (e2) { ok('statusbar cash hide functional: ' + e2, false); }
     // v1.3.2: WhatsApp opens in system browser via opener plugin
     ok('waOpen wrapped for Tauri opener', html.indexOf('_waOpen_orig') >= 0 && html.indexOf('plugin:opener|open_url') >= 0);
+    // v1.3.0 fix (22 Nov): wrapper must use the bridge invoke() (checks BOTH
+    // Tauri globals) — the old __TAURI__-only check never fired because Tauri v2
+    // only injects __TAURI_INTERNALS__ (withGlobalTauri off), so the button did nothing.
+    // Tauri branch must open WhatsApp Web directly (web.whatsapp.com/send).
+    const _waWrap = html.slice(html.indexOf('var _waOpen_orig'), html.indexOf('Modal khulne par'));
+    ok('waOpen wrapper uses bridge invoke, not __TAURI__-only', _waWrap.indexOf("invoke('plugin:opener|open_url'") >= 0 && _waWrap.indexOf('window.__TAURI__.core.invoke') < 0);
+    ok('waOpen wrapper opens WhatsApp Web directly', _waWrap.indexOf('web.whatsapp.com/send?phone=') >= 0);
+    ok('openExternal helper exists for tel:/external links', html.indexOf('function openExternal') >= 0 && html.indexOf("openExternal('tel:+923447113080')") >= 0);
     // v1.3.2: sidebar layout — nav scrolls, foot pinned, never under statusbar
     ok('sidebar nav scroll CSS', html.indexOf('#sidebar nav#nav') >= 0 && html.indexOf('overflow-y:auto') >= 0);
     ok('sidebar foot pinned CSS', html.indexOf('#sidebar .side-foot') >= 0);
@@ -245,7 +304,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('supBalance adds purchase bal, subtracts supplier pay', b1 === b0 + 8000 - 5000, 'b0=' + b0 + ' b1=' + b1);
       DBget().payments.push({ id: 'test-pay-2', kind: 'supplier', accountId: sup0.id, accountName: sup0.name, type: 'in', amount: 2000, date: '2026-11-06', ts: Date.now(), method: 'cash', status: 'cleared', no: 'TEST-2' });
       const b2 = window.supBalance(sup0);
-      ok('supBalance subtracts supplier return too', b2 === b1 - 2000, 'b2=' + b2);
+      ok('supBalance ADDS supplier return (money back increases payable)', b2 === b1 + 2000, 'b2=' + b2);
       const supAdv = { id: 'test-sup-adv', name: 'Test Supplier Adv', opening: 3000, openingDir: 'advance' };
       DBget().suppliers.push(supAdv);
       ok('supBalance opening advance is negative', window.supBalance(supAdv) === -3000);
@@ -263,13 +322,15 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('savePayment stores kind supplier', !!newPay, newPay ? newPay.no : 'not found');
       if (newPay) DBget().payments.splice(DBget().payments.indexOf(newPay), 1);
       window.closeModal();
-      // supplier ledger shows Pay/Return buttons + payments table
-      window.supplierLedger(sup0.id);
+      // supplier ledger shows Pay/Return buttons + payments table (v1.3.0: full page, not modal)
+      window.go('suppliers', sup0.id);
       await wait(200);
-      const ledHtml = doc.getElementById('modal-root').innerHTML;
+      const ledHtml = doc.getElementById('view-body').innerHTML;
       ok('supplier ledger has Pay/Return buttons', ledHtml.indexOf('Pay Supplier') >= 0 && ledHtml.indexOf('Payment Return') >= 0);
       ok('supplier ledger shows payments table', ledHtml.indexOf('TEST-1') >= 0 && ledHtml.indexOf('TEST-2') >= 0);
-      window.closeModal();
+      ok('supplier ledger page has WhatsApp Khata + Back', ledHtml.indexOf('WhatsApp Khata') >= 0 && ledHtml.indexOf('Back') >= 0);
+      window.go('suppliers');
+      await wait(200);
       // cleanup test records
       DBget().purchases = DBget().purchases.filter(x => x.id !== 'test-pur-1');
       DBget().payments = DBget().payments.filter(x => x.id !== 'test-pay-1' && x.id !== 'test-pay-2');
@@ -288,12 +349,14 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       const runBal = ke.reduce((a, e) => a + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0);
       ok('supKhataEntries running balance ends at supBalance', runBal === b1, 'run=' + runBal + ' bal=' + b1);
       ok('totalSupplierDue returns a number', typeof window.totalSupplierDue() === 'number' && window.totalSupplierDue() >= 0);
-      window.supplierLedger(sup0.id);
+      window.go('suppliers', sup0.id);
       await wait(200);
-      const ledHtml = doc.getElementById('modal-root').innerHTML;
+      const ledHtml = doc.getElementById('view-body').innerHTML;
       ok('supplier khata table has Balance column + payment', ledHtml.indexOf('Balance') >= 0 && ledHtml.indexOf('TEST-134') >= 0);
       ok('supplier khata has Print Khata button', ledHtml.indexOf('Print Khata') >= 0);
-      window.closeModal();
+      ok('supplier khata has no customer-only actions', ledHtml.indexOf("openPayment('in','" + sup0.id + "')") < 0 && ledHtml.indexOf('Close Season') < 0);
+      window.go('suppliers');
+      await wait(200);
       DBget().purchases = DBget().purchases.filter(x => x.id !== 'test-pur-134');
       DBget().payments = DBget().payments.filter(x => x.id !== 'test-pay-134');
     } catch (e2) { ok('v1.3.4 khata tests: ' + e2.message, false); }
@@ -308,6 +371,60 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('waOpen with phone opens wa.me link', typeof opened === 'string' && opened.indexOf('wa.me/923001234567') >= 0, opened);
       window.open = origOpen;
     } catch (e2) { ok('v1.3.4 waOpen tests: ' + e2.message, false); }
+
+    // v1.3.0: WhatsApp Ledger (customer + supplier), supplier search, supplier ledger full page
+    try {
+      const db = DBget();
+      db.customers.push({id:'cus-wa-1',name:'WA Farmer',phone:'03001234567',village:'WA Chak',accType:'regular',ledgerType:'regular',creditLimit:0,markupRate:0,seasonCloses:[],opening:1000,openingDir:'owed',ts:Date.now()});
+      db.sales.push({id:'sale-wa-1',no:'INV-WA-1',customerId:'cus-wa-1',customerName:'WA Farmer',date:window.todayStr(),ts:Date.now(),items:[{name:'Urea',qty:2,unit:'bag',rate:2500,amount:5000}],total:5000,paid:2000,due:3000,method:'credit',cashier:'admin'});
+      db.payments.push({id:'pay-wa-1',accountId:'cus-wa-1',accountName:'WA Farmer',type:'in',amount:1000,date:window.todayStr(),ts:Date.now(),method:'cash',status:'cleared',no:'RCPT-WA-1'});
+      // balance: opening 1000 + sale due 3000 - payment 1000 = 3000
+      let opened2 = null;
+      const origOpen2 = window.open;
+      window.open = (url) => { opened2 = url; return null; };
+      window.waCustLedger('cus-wa-1');
+      const dec1 = opened2 ? decodeURIComponent(opened2) : '';
+      ok('waCustLedger opens WhatsApp to customer', typeof opened2 === 'string' && opened2.indexOf('wa.me/923001234567') >= 0, opened2);
+      ok('waCustLedger text has shop, customer, invoice + balance', dec1.indexOf('WA Farmer') >= 0 && dec1.indexOf('INV-WA-1') >= 0 && dec1.indexOf('3,000') >= 0 && dec1.indexOf('udhaar baqi') >= 0, dec1.slice(0, 200));
+      db.suppliers.push({id:'sup-wa-1',name:'WA Supplier',phone:'03007654321',address:'',village:'WA City',opening:0,openingDir:'owed',ts:Date.now()});
+      db.purchases.push({id:'pur-wa-1',supplier:'WA Supplier',no:'GRN-WA-1',total:10000,advance:4000,balance:6000,date:window.todayStr(),ts:Date.now(),items:[{name:'DAP',qty:2,unit:'bag'}],status:'received'});
+      window.waSupLedger('sup-wa-1');
+      const dec2 = opened2 ? decodeURIComponent(opened2) : '';
+      ok('waSupLedger opens WhatsApp to supplier', typeof opened2 === 'string' && opened2.indexOf('wa.me/923007654321') >= 0, opened2);
+      ok('waSupLedger text has supplier, purchase + balance', dec2.indexOf('WA Supplier') >= 0 && dec2.indexOf('GRN-WA-1') >= 0 && dec2.indexOf('6,000') >= 0 && dec2.indexOf('dena hai') >= 0, dec2.slice(0, 200));
+      window.open = origOpen2;
+      // supplier search filters by name / phone / village
+      window.eval("ux_supQ = 'WA Supplier';");
+      const f1 = window.ux_supFiltered(db.suppliers);
+      ok('supplier search filters by name', f1.length === 1 && f1[0].id === 'sup-wa-1', f1.length);
+      window.eval("ux_supQ = '03007654321';");
+      ok('supplier search filters by phone', window.ux_supFiltered(db.suppliers).length === 1);
+      window.eval("ux_supQ = 'zzz-no-match';");
+      ok('supplier search no-match returns empty', window.ux_supFiltered(db.suppliers).length === 0);
+      window.eval("ux_supQ = '';");
+      // supplier ledger full page (customer ledger jaisa layout, supplier ke apne options)
+      window.go('suppliers', 'sup-wa-1');
+      await wait(200);
+      const supHtml = doc.getElementById('view-body').innerHTML;
+      ok('supplier ledger page shows supplier + entries', supHtml.indexOf('WA Supplier') >= 0 && supHtml.indexOf('GRN-WA-1') >= 0);
+      ok('supplier ledger page has supplier actions', supHtml.indexOf('Pay Supplier') >= 0 && supHtml.indexOf('Payment Return') >= 0 && supHtml.indexOf('WhatsApp Khata') >= 0 && supHtml.indexOf('WhatsApp Order') >= 0);
+      window.go('suppliers');
+      await wait(200);
+      // customer ledger page has WhatsApp Khata + no supplier-only actions
+      window.go('accounts', 'cus-wa-1');
+      await wait(200);
+      const cusHtml = doc.getElementById('view-body').innerHTML;
+      ok('customer ledger page has WhatsApp Khata', cusHtml.indexOf('WhatsApp Khata') >= 0);
+      ok('customer ledger page has no supplier-only actions', cusHtml.indexOf('Pay Supplier') < 0 && cusHtml.indexOf('WhatsApp Order') < 0 && cusHtml.indexOf("openPayment('out','cus-wa-1'") < 0);
+      window.go('accounts');
+      await wait(200);
+      // cleanup
+      db.customers = db.customers.filter(x => x.id !== 'cus-wa-1');
+      db.sales = db.sales.filter(x => x.id !== 'sale-wa-1');
+      db.payments = db.payments.filter(x => x.id !== 'pay-wa-1');
+      db.suppliers = db.suppliers.filter(x => x.id !== 'sup-wa-1');
+      db.purchases = db.purchases.filter(x => x.id !== 'pur-wa-1');
+    } catch (e2) { ok('v1.3.0 WhatsApp ledger tests: ' + e2.message, false); }
 
     try {
       ok('login page shows Developed by credit', (doc.getElementById('login-foot') || { textContent: '' }).textContent.indexOf('Developed by Mahar Adnan Akbar') >= 0);
@@ -1133,6 +1250,14 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS4 bulk edit leaves unselected untouched', DBget().customers.find(c => c.id === 'cus-demo-a').village === 'Demo Chak');
     ok('WS4 bulk edit leaves unchecked fields untouched', cC.accType === 'regular');
     ok('WS4 bulk selection cleared after save', window.ctr_bulkCount() === 0);
+    // v1.3.0: header checkbox sab select honay par checked dikhe (pehle kabhi nahi dikhta tha)
+    window.eval(`ctr_bulkSel = {}; DB.customers.forEach(c => { ctr_bulkSel[c.id] = true; });`);
+    ok('WS4 header checkbox shows checked when all selected', window.vAccounts().indexOf('<input type="checkbox" checked onclick="ctr_bulkToggleAll(this)"') >= 0);
+    window.eval(`ctr_bulkSel = {};`);
+    ok('WS4 header checkbox unchecked when none selected', window.vAccounts().indexOf('<input type="checkbox" checked onclick="ctr_bulkToggleAll(this)"') < 0);
+    window.eval(`ctr_bulkSel = {'cus-demo-c':true};`);
+    ok('WS4 Clear selection button shows when some selected', window.vAccounts().indexOf('Clear selection') >= 0);
+    window.eval(`ctr_bulkSel = {};`);
 
     // ---- 9. Urdu bill ----
     ok('WS4 billLang defaults to en', DBget().settings.billLang === 'en' || window.ctr_isUrduBill() === false);
@@ -1645,6 +1770,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       DB.products.push({id:'prd-pest-dmg',name:'Test Pesticide Damaged',sku:'T-3',category:'Pesticide',manufacturer:'',unit:'bottle',cost:300,price:500,stock:3,batches:[{id:'b3',qty:3,origQty:3,cost:300,date:'${today}',ref:'damaged in transit',expiry:'',batchNo:'B-DMG',mfg:''}],alertQty:5,active:true,ts:Date.now()});
       DB.products.push({id:'prd-seed',name:'Test Wheat Seed',sku:'T-4',category:'Seed',manufacturer:'',unit:'kg',cost:140,price:180,stock:50,batches:[{id:'b4',qty:50,origQty:50,cost:140,date:'${today}',ref:'purchase Test Supplier',expiry:'2027-12-31',batchNo:'B-SEED',mfg:''}],alertQty:5,active:true,ts:Date.now()});
       DB.products.push({id:'prd-fert',name:'Test Urea',sku:'T-5',category:'Fertilizer',manufacturer:'',unit:'bag',cost:3800,price:4200,stock:10,batches:[{id:'b5',qty:10,origQty:10,cost:3800,date:'${today}',ref:'purchase Test Supplier',expiry:'',batchNo:'B-UREA',mfg:''}],alertQty:5,active:true,ts:Date.now()});
+      DB.products.push({id:'prd-weed',name:'Test Weedicide Wheat',sku:'T-6',category:'Weedicide',manufacturer:'',unit:'bottle',cost:900,price:1200,stock:15,batches:[{id:'b6',qty:15,origQty:15,cost:900,date:'${today}',ref:'purchase Test Supplier',expiry:'2027-12-31',batchNo:'B-WEED',mfg:''}],alertQty:5,active:true,ts:Date.now()});
       DB.customers.push({id:'cus-a',name:'Test Customer A',phone:'0300-1111111',village:'Village X',accType:'regular',ledgerType:'regular',creditLimit:0,markupRate:0,seasonCloses:[],opening:0,openingDir:'owed',ts:Date.now()});
       DB.customers.push({id:'cus-b',name:'Test Customer B',phone:'0300-2222222',village:'Village X',accType:'credit',ledgerType:'season',creditLimit:50000,markupRate:0,seasonCloses:[],opening:0,openingDir:'owed',ts:Date.now()});
       DB.customers.push({id:'cus-c',name:'Test Customer C',phone:'0300-3333333',village:'Village Y',accType:'credit',ledgerType:'regular',creditLimit:0,markupRate:0,seasonCloses:[],opening:0,openingDir:'owed',ts:Date.now()});
@@ -1653,6 +1779,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       DB.sales.push({id:'sale-1',no:'INV-TEST-0001',date:'${today}',ts:Date.now(),customerId:'cus-a',customerName:'Test Customer A',walkin:false,walkinPhone:'',items:[{pid:'prd-pest',name:'Test Pesticide Alpha',qty:2,unit:'bottle',rate:800,cost:500,amount:1600,batches:[{bid:'b1',qty:2}]},{pid:'prd-seed',name:'Test Wheat Seed',qty:5,unit:'kg',rate:180,cost:140,amount:900,batches:[{bid:'b4',qty:5}]}],subtotal:2500,discount:0,discPct:0,total:2500,paid:2500,due:0,cashPaid:2500,method:'cash',by:'admin',cashier:'Shop Owner'});
       DB.sales.push({id:'sale-2',no:'INV-TEST-0002',date:'${oldDate}',ts:Date.now(),customerId:'cus-a',customerName:'Test Customer A',walkin:false,walkinPhone:'',items:[{pid:'prd-seed',name:'Test Wheat Seed',qty:10,unit:'kg',rate:180,cost:140,amount:1800,batches:[]}],subtotal:1800,discount:0,discPct:0,total:1800,paid:1800,due:0,cashPaid:1800,method:'cash',by:'admin',cashier:'Shop Owner'});
       DB.sales.push({id:'sale-3',no:'INV-TEST-0003',date:'${today}',ts:Date.now(),customerId:null,customerName:'Walk-in',walkin:true,walkinPhone:'',items:[{pid:'prd-fert',name:'Test Urea',qty:1,unit:'bag',rate:4200,cost:3800,amount:4200,batches:[]}],subtotal:4200,discount:0,discPct:0,total:4200,paid:4200,due:0,cashPaid:4200,method:'cash',by:'admin',cashier:'Shop Owner'});
+      DB.sales.push({id:'sale-4',no:'INV-TEST-0004',date:'${today}',ts:Date.now(),customerId:'cus-a',customerName:'Test Customer A',walkin:false,walkinPhone:'',items:[{pid:'prd-weed',name:'Test Weedicide Wheat',qty:2,unit:'bottle',rate:1200,cost:900,amount:2400,batches:[{bid:'b6',qty:2}]}],subtotal:2400,discount:0,discPct:0,total:2400,paid:2400,due:0,cashPaid:2400,method:'cash',by:'admin',cashier:'Shop Owner'});
     `);
 
     // ==== 1. Guide search + view mapping ====
@@ -1660,6 +1787,10 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS5 guide search "backup" finds backup article', gBackup.some(a => a.id === 'backup'), 'found: ' + gBackup.map(a => a.id).join(','));
     const gSale = window.ux_guideSearchResults('sale');
     ok('WS5 guide search "sale" finds sale article', gSale.some(a => a.id === 'sale'));
+    const gLic = window.ux_guideSearchResults('license');
+    ok('WS5 guide search "license" finds license article', gLic.some(a => a.id === 'license'));
+    ok('WS5 guide search "offline" finds license article', window.ux_guideSearchResults('offline').some(a => a.id === 'license'));
+    ok('WS5 guide search "central" finds sync article', window.ux_guideSearchResults('central').some(a => a.id === 'sync'));
     ok('WS5 guide search gibberish finds nothing', window.ux_guideSearchResults('zzzqqqx').length === 0);
     ok('WS5 guide empty search returns all articles (>=8)', window.ux_guideSearchResults('').length >= 8, 'count=' + window.ux_guideSearchResults('').length);
     ok('WS5 help map: settings -> backup', window.ux_helpArticleFor('settings') === 'backup');
@@ -1723,6 +1854,15 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     window.ux_regPrint('pest-stock');
     const pa = doc.getElementById('print-area').innerHTML;
     ok('WS5 register print has letterhead + product', pa.indexOf('LIC-TEST-123') >= 0 && pa.indexOf('Test Pesticide Alpha') >= 0);
+    // v1.3.0: Weedicide category (gandum ki spray) — Pesticide register mein shaamil
+    ok('WS5 categories include Weedicide', W('PRODUCT_CATEGORIES.indexOf("Weedicide") >= 0'));
+    ok('WS5 product form offers Weedicide', window.catOptions('').indexOf('Weedicide') >= 0);
+    ok('WS5 pesticide stock register includes weedicide',
+      window.ux_registerRows('pest-stock').rows.some(r => r.join(' ').indexOf('Test Weedicide Wheat') >= 0));
+    ok('WS5 pesticide sale register includes weedicide sale',
+      window.ux_registerRows('pest-sale', monthStart, today).rows.some(r => r.join(' ').indexOf('Test Weedicide Wheat') >= 0 && r.join(' ').indexOf('INV-TEST-0004') >= 0));
+    ok('WS5 seed sale register excludes weedicide items',
+      !seedSale.rows.some(r => r.join(' ').indexOf('Test Weedicide Wheat') >= 0));
 
     // ==== 6. Accounts / suppliers filters ====
     ok('WS5 accounts filter: no filter shows all 3',
@@ -1939,6 +2079,588 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       L.updateBanner();
       ok('LIC banner hides when active', doc.getElementById('license-banner').classList.contains('hidden'));
     } catch (e) { ok('LIC section threw: ' + (e && e.message || e), false); }
+
+    // ---- v1.3.0: central sync (license server = sync server) ----
+    try {
+      const L = window.License;
+      const LIC = 'AMPOS-TEST-SHOP-ABCD-LZZB';
+      const EP = 'https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec';
+      const realFetch2 = window.fetch;
+      let calls = [];
+      const stubFetch = (handler) => {
+        calls = [];
+        window.fetch = (url, opts) => {
+          let body = {};
+          try { body = JSON.parse(opts && opts.body ? opts.body : '{}'); } catch (e) {}
+          calls.push({ url: url, body: body });
+          return Promise.resolve({ ok: true, json: () => Promise.resolve(handler(body, calls.length)) });
+        };
+      };
+      const goDash = async () => { window.go('dashboard'); await wait(100); };
+      const enableCentral = () => { window.eval('DB.settings.syncMode = "central"; DB.settings.sheetSync = true; DB.settings.centralSeq = 0;'); };
+
+      // (1) seed defaults
+      ok('CSYNC seedDB defaults central', window.eval('seedDB().settings.syncMode') === 'central' && window.eval('seedDB().settings.centralSeq') === 0);
+
+      // (2) migrateDB: sheetUrl set -> custom, no sheetUrl -> central
+      resetDB();
+      window.eval('DB.settings.syncMode = undefined; DB.settings.centralSeq = undefined; DB.settings.sheetUrl = "https://example.com/exec"; migrateDB();');
+      ok('CSYNC migrate keeps custom when sheetUrl set', DBget().settings.syncMode === 'custom' && DBget().settings.centralSeq === 0);
+      window.eval('DB.settings.syncMode = undefined; DB.settings.centralSeq = undefined; DB.settings.sheetUrl = ""; migrateDB();');
+      ok('CSYNC migrate defaults central without sheetUrl', DBget().settings.syncMode === 'central' && DBget().settings.centralSeq === 0);
+
+      // (3) sheetCfg central returns the license endpoint + honors the checkbox
+      resetDB();
+      await loginAdmin();
+      await goDash();
+      enableCentral();
+      const cfgOn = window.sheetCfg();
+      ok('CSYNC sheetCfg central endpoint + on', cfgOn.mode === 'central' && cfgOn.url === EP && cfgOn.on === true, JSON.stringify(cfgOn));
+      window.eval('DB.settings.sheetSync = false;');
+      ok('CSYNC sheetCfg honors off checkbox', window.sheetCfg().on === false);
+      window.eval('DB.settings.syncMode = "custom"; DB.settings.sheetUrl = "https://custom.example/exec"; DB.settings.sheetSync = true;');
+      const cfgCustom = window.sheetCfg();
+      ok('CSYNC sheetCfg custom keeps old behaviour', cfgCustom.mode === 'custom' && cfgCustom.url === 'https://custom.example/exec' && cfgCustom.on === true);
+
+      // (4) central push posts syncPush + stores the returned seq
+      resetDB();
+      await loginAdmin();
+      await goDash();
+      enableCentral();
+      stubFetch(() => ({ ok: true, seq: 1 }));
+      const pushOk = await window.sheetPush(true);
+      ok('CSYNC central push ok', pushOk === true);
+      ok('CSYNC push went to license endpoint as syncPush', calls.length === 1 && calls[0].url === EP && calls[0].body.action === 'syncPush' && calls[0].body.key === LIC && (calls[0].body.machineId || '').indexOf('m-') === 0, JSON.stringify(calls[0] && calls[0].body));
+      ok('CSYNC push sends baseSeq null on first push + db', calls[0].body.baseSeq === null && !!calls[0].body.db && !!calls[0].body.savedAt);
+      ok('CSYNC push stores returned seq', DBget().settings.centralSeq === 1);
+      stubFetch(() => ({ ok: true, seq: 2 }));
+      await window.sheetPush(true);
+      ok('CSYNC second push sends baseSeq 1', calls.length === 1 && calls[0].body.baseSeq === 1);
+      ok('CSYNC seq advances to 2', DBget().settings.centralSeq === 2);
+
+      // (5) stale push -> pull -> merge -> retry once
+      resetDB();
+      await loginAdmin();
+      await goDash();
+      enableCentral();
+      window.eval('DB.settings.centralSeq = 5;');
+      let pushCount = 0;
+      stubFetch((body) => {
+        if (body.action === 'syncPush') {
+          pushCount++;
+          if (pushCount === 1) return { ok: false, error: 'stale' };
+          return { ok: true, seq: 7 };
+        }
+        if (body.action === 'syncPull') {
+          const remote = JSON.parse(JSON.stringify(DBget()));
+          remote.savedAt = Date.now() + 100000;
+          remote.sales.push({ id: 'remote-sale-1', no: 'INV-REMOTE-1', ts: Date.now(), items: [], total: 100, paid: 100, bal: 0, customerId: '', customerName: '', method: 'cash', by: '', cashier: '' });
+          return { ok: true, savedAt: remote.savedAt, seq: 6, db: remote };
+        }
+        return { ok: false, error: 'unknown' };
+      });
+      const staleOk = await window.sheetPush(true);
+      ok('CSYNC stale push retries once and succeeds', staleOk === true && pushCount === 2, 'pushCount=' + pushCount);
+      ok('CSYNC stale retry used pulled seq as baseSeq', calls.filter(c => c.body.action === 'syncPush')[1].body.baseSeq === 6);
+      ok('CSYNC stale retry merged remote sale locally', DBget().sales.some(s => s.id === 'remote-sale-1'));
+      ok('CSYNC centralSeq is 7 after retry', DBget().settings.centralSeq === 7);
+      pushCount = 0;
+      stubFetch((body) => {
+        if (body.action === 'syncPush') { pushCount++; return { ok: false, error: 'stale' }; }
+        return { ok: true, savedAt: 0, seq: DBget().settings.centralSeq, db: null };
+      });
+      const staleFail = await window.sheetPush(true);
+      ok('CSYNC double stale fails after one retry', staleFail === false && pushCount === 2, 'pushCount=' + pushCount);
+
+      // (6) pull with db null is a no-op
+      resetDB();
+      await loginAdmin();
+      await goDash();
+      enableCentral();
+      const salesBeforeNull = DBget().sales.length;
+      stubFetch(() => ({ ok: true, savedAt: 0, seq: 0, db: null }));
+      const pullNull = await window.sheetPull(true, true);
+      ok('CSYNC pull db null is a no-op', pullNull === false && DBget().sales.length === salesBeforeNull && DBget().settings.centralSeq === 0);
+
+      // (7) expired license: server error surfaces, local untouched
+      resetDB();
+      await loginAdmin();
+      window.go('settings');
+      await wait(600);
+      enableCentral();
+      const salesBeforeExp = DBget().sales.length;
+      stubFetch(() => ({ ok: false, status: 'expired', error: 'License expire ho gayi hai — sync band hai.' }));
+      const pushExp = await window.sheetPush(true);
+      const statusTxt = (doc.getElementById('sheet-status') && doc.getElementById('sheet-status').textContent) || '';
+      ok('CSYNC expired push fails', pushExp === false);
+      ok('CSYNC expired error in status line', statusTxt.indexOf('expire') >= 0, statusTxt);
+      ok('CSYNC expired leaves local data untouched', DBget().sales.length === salesBeforeExp);
+      await goDash();
+
+      // (8) Settings UI: mode selector toggles sections, save persists
+      resetDB();
+      await loginAdmin();
+      window.go('settings');
+      await wait(600);
+      ok('CSYNC settings has mode selector', !!doc.getElementById('s-syncmode'));
+      ok('CSYNC central section visible by default', !doc.getElementById('sync-central-sec').classList.contains('hidden') && doc.getElementById('sync-custom-sec').classList.contains('hidden'));
+      doc.getElementById('s-syncmode').value = 'custom';
+      window.syncModeChanged();
+      ok('CSYNC switching to custom toggles sections', doc.getElementById('sync-central-sec').classList.contains('hidden') && !doc.getElementById('sync-custom-sec').classList.contains('hidden'));
+      doc.getElementById('s-syncmode').value = 'central';
+      window.syncModeChanged();
+      ok('CSYNC switching back toggles sections', !doc.getElementById('sync-central-sec').classList.contains('hidden') && doc.getElementById('sync-custom-sec').classList.contains('hidden'));
+      doc.getElementById('s-syncmode').value = 'custom';
+      window.saveSettings();
+      ok('CSYNC saveSettings persists syncMode', DBget().settings.syncMode === 'custom');
+      window.go('settings');
+      await wait(600);
+      ok('CSYNC saved mode re-renders selected', doc.getElementById('s-syncmode').value === 'custom' && !doc.getElementById('sync-custom-sec').classList.contains('hidden'));
+      doc.getElementById('s-syncmode').value = 'central';
+      window.saveSettings();
+      ok('CSYNC saveSettings restores central', DBget().settings.syncMode === 'central');
+      await goDash();
+
+      // (9) setup pre-fill from the server copy on a second device
+      resetDB();
+      await loginAdmin();
+      await goDash();
+      enableCentral();
+      window.eval('DB.settings.setupDone = false; DB.settings.shopName = ""; DB.settings.syncMode = "central"; DB.settings.sheetUrl = "";');
+      stubFetch(() => {
+        const remote = JSON.parse(JSON.stringify(DBget()));
+        remote.savedAt = Date.now() + 100000;
+        remote.settings.shopName = 'Remote Shop';
+        remote.settings.address = 'Chak 999';
+        remote.settings.phones = '03009998888';
+        remote.settings.invoicePrefix = 'RS';
+        remote.settings.syncMode = 'custom';
+        remote.settings.sheetUrl = 'https://evil.example/exec';
+        return { ok: true, savedAt: remote.savedAt, seq: 3, db: remote };
+      });
+      await window.sheetPull(true, true);
+      ok('CSYNC pre-fill copies shop identity', DBget().settings.shopName === 'Remote Shop' && DBget().settings.address === 'Chak 999' && DBget().settings.phones === '03009998888' && DBget().settings.invoicePrefix === 'RS');
+      ok('CSYNC pre-fill never copies sync settings', DBget().settings.syncMode === 'central' && DBget().settings.sheetUrl === '');
+
+      // (10) scheduleSheetPush pulls before pushing in central mode
+      resetDB();
+      await loginAdmin();
+      await goDash();
+      enableCentral();
+      window.eval('clearTimeout(sheetPushTimer); sheetPushTimer = null;');
+      stubFetch((body) => {
+        if (body.action === 'syncPull') return { ok: true, savedAt: 0, seq: 0, db: null };
+        return { ok: true, seq: 1 };
+      });
+      window.scheduleSheetPush();
+      await wait(2600);
+      const order = calls.map(c => c.body.action);
+      ok('CSYNC scheduled sync pulls before pushing', order.length === 2 && order[0] === 'syncPull' && order[1] === 'syncPush', order.join(','));
+      window.eval('clearTimeout(sheetPushTimer); sheetPushTimer = null;');
+
+      window.fetch = realFetch2;
+      resetDB();
+    } catch (e) { ok('CSYNC section threw: ' + (e && e.message || e), false); }
+
+  // ============ AUDIT FIXES (v1.3.0 audit — C1/C2/M1-M7/M13/M14 + minors) ============
+  try {
+    const goDashA = async () => { window.go('dashboard'); await wait(100); };
+    const AUD_LIC = 'AMPOS-TEST-SHOP-ABCD-LZZB';
+    const AUD_EP = 'https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec';
+    const expireLic = () => window.eval('DB.settings.license = {key:"' + AUD_LIC + '", type:"year", activatedAt:Date.now()-400*86400000, expiresAt:Date.now()-10*86400000, status:"active", lastCheck:Date.now()}; saveDB();');
+    const setStaff = (perms) => window.eval('session = {userId: DB.users.find(u=>u.username==="admin").id, username:"staff-x", name:"Staff X", role:"staff", permissions: ' + JSON.stringify(perms || {sell:true, pay:true, books:true, reports:false, settings:false}) + ', at: Date.now()};');
+    const setAdmin = () => window.eval('session = {userId: DB.users.find(u=>u.username==="admin").id, username:"admin", name:"Admin", role:"admin", permissions: Users.allPerms(), at: Date.now()};');
+    // jsdom has no URL.createObjectURL — shim it so download() (wipe backup + drive backup) works headlessly
+    if (typeof window.URL.createObjectURL !== 'function') {
+      window.URL.createObjectURL = () => 'blob:test';
+      window.URL.revokeObjectURL = () => {};
+    }
+
+    // ---- C1: two-device central sync — B (newer savedAt) must NOT lose A's records ----
+    {
+      resetDB(); await loginAdmin(); await goDashA();
+      const realFetchA = window.fetch;
+      const server = { seq: 0, db: null, savedAt: 0 };
+      window.fetch = async (url, opts) => {
+        const body = JSON.parse(opts.body);
+        if (body.action === 'syncPush') {
+          if (body.baseSeq !== null && body.baseSeq !== undefined && body.baseSeq !== server.seq) return { ok: true, status: 200, json: async () => ({ ok: false, error: 'stale' }) };
+          server.db = JSON.parse(JSON.stringify(body.db)); server.savedAt = body.savedAt; server.seq += 1;
+          return { ok: true, status: 200, json: async () => ({ ok: true, seq: server.seq }) };
+        }
+        if (body.action === 'syncPull') {
+          return { ok: true, status: 200, json: async () => ({ ok: true, savedAt: server.savedAt, seq: server.seq, db: server.db ? JSON.parse(JSON.stringify(server.db)) : null }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ ok: false, error: 'unknown' }) };
+      };
+      const enableCentralA = () => window.eval(`DB.settings.syncMode='central'; DB.settings.sheetSync=true; DB.settings.sheetUrl='${AUD_EP}'; DB.settings.license={key:'${AUD_LIC}',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()}; DB.settings.centralSeq=0; saveDB();`);
+      try {
+        enableCentralA();
+        // Device A: ek sale, push (server savedAt purana — B ka boot naya hoga)
+        window.eval(`DB.sales.push({id:'sale-A', no:'INV-A-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:5000, discount:0, total:5000, paid:5000, due:0, cashPaid:5000, method:'cash', by:'admin'}); DB.savedAt = Date.now() - 3600000;`);
+        const pushA = await window.sheetPush(true);
+        ok('AUDIT C1 device A push ok, server seq 1', pushA === true && server.seq === 1 && server.db.sales.some(s => s.id === 'sale-A'));
+        // Device B: fresh boot — savedAt NOW (server se naya), centralSeq 0
+        resetDB(); await loginAdmin(); await goDashA(); enableCentralA();
+        window.eval(`DB.sales.push({id:'sale-B', no:'INV-B-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:3000, discount:0, total:3000, paid:3000, due:0, cashPaid:3000, method:'cash', by:'admin'}); saveDB();`);
+        ok('AUDIT C1 setup: B savedAt newer than server', DBget().savedAt > server.savedAt);
+        const pulled = await window.sheetPull(true, true);
+        ok('AUDIT C1 B pull merges A sale despite newer local savedAt', pulled === true && DBget().sales.some(s => s.id === 'sale-A') && DBget().sales.some(s => s.id === 'sale-B'), 'pulled=' + pulled);
+        ok('AUDIT C1 B centralSeq advances after merge', DBget().settings.centralSeq === 1);
+        const pushB = await window.sheetPush(true);
+        ok('AUDIT C1 B push ok (CAS passes after merge)', pushB === true, 'pushB=' + pushB);
+        ok('AUDIT C1 server keeps BOTH devices sales after B push', server.db.sales.some(s => s.id === 'sale-A') && server.db.sales.some(s => s.id === 'sale-B'), 'server sales=' + server.db.sales.map(s => s.id).join(','));
+      } finally {
+        window.fetch = realFetchA;
+        resetDB();
+      }
+    }
+
+    // ---- C2: cheque edit updates the linked payment too (+ M4 ac_clearCheque gate) ----
+    {
+      resetDB(); await loginAdmin(); await goDashA();
+      window.eval(`
+        DB.customers.push({id:'cus-c2', name:'C2 Customer', phone:'', village:'', accType:'regular', ledgerType:'regular', creditLimit:0, opening:0, openingDir:'owed', ts:Date.now()});
+        DB.suppliers.push({id:'sup-c2', name:'C2 Supplier', phone:'', village:'', opening:0, openingDir:'owed', ts:Date.now()});
+      `);
+      const fillCheque = (type, partyId) => {
+        const typeSel = doc.getElementById('ac-cq-type');
+        typeSel.value = type;
+        typeSel.dispatchEvent(new window.Event('change', { bubbles: true }));
+        doc.getElementById('ac-cq-party').value = partyId;
+        doc.getElementById('ac-cq-bank').value = 'C2 Bank';
+        doc.getElementById('ac-cq-no').value = 'CHQ-C2-1';
+        doc.getElementById('ac-cq-amt').value = '5000';
+        doc.getElementById('ac-cq-issue').value = window.todayStr();
+        doc.getElementById('ac-cq-due').value = window.todayStr();
+      };
+      window.ac_openCheque();
+      await wait(100);
+      fillCheque('customer', 'cus-c2');
+      window.ac_saveCheque();
+      await wait(200);
+      const chq = DBget().cheques.find(c => c.chequeNo === 'CHQ-C2-1');
+      ok('AUDIT C2 customer cheque created with linked payment', !!chq && !!chq.linkedPaymentId);
+      let linked = DBget().payments.find(p => p.id === (chq && chq.linkedPaymentId));
+      ok('AUDIT C2 linked payment starts in/customer', !!linked && linked.type === 'in' && linked.kind === 'customer', linked && linked.type + '/' + linked.kind);
+      // edit: customer -> supplier
+      window.ac_openCheque(chq.id);
+      await wait(100);
+      fillCheque('supplier', 'sup-c2');
+      window.ac_saveCheque();
+      await wait(200);
+      const chq2 = DBget().cheques.find(c => c.id === chq.id);
+      linked = DBget().payments.find(p => p.id === chq.linkedPaymentId);
+      ok('AUDIT C2 edited cheque keeps same linked payment', !!linked && chq2.linkedPaymentId === chq.linkedPaymentId);
+      ok('AUDIT C2 linked payment flips to out/supplier on edit', !!linked && linked.type === 'out' && linked.kind === 'supplier' && linked.purpose === 'Cheque issued (pending clear)', linked && linked.type + '/' + linked.kind + '/' + linked.purpose);
+      // M4: expired license blocks ac_clearCheque
+      expireLic();
+      window.ac_clearCheque(chq.id);
+      await wait(100);
+      ok('AUDIT M4 expired license blocks ac_clearCheque', DBget().cheques.find(c => c.id === chq.id).status === 'pending');
+    }
+
+    // ---- M1: cash return refunds exactly once; khata return reduces due; deleted product stays consistent ----
+    {
+      resetDB(); await loginAdmin(); await goDashA();
+      window.eval(`
+        DB.products.push({id:'prd-ret', name:'Ret Product', sku:'RET-1', category:'Seed', manufacturer:'', unit:'bag', cost:100, price:500, stock:10, batches:[{id:'bt-ret', qty:10, cost:100, date:todayStr(), ref:'opening', expiry:'', warehouseId:'wh-shop'}], alertQty:1, active:true, ts:Date.now()});
+        DB.customers.push({id:'cus-ret', name:'Ret Customer', phone:'', village:'', accType:'regular', ledgerType:'regular', creditLimit:0, opening:0, openingDir:'owed', ts:Date.now()});
+        DB.sales.push({id:'sale-ret-cash', no:'INV-RET-1', date:todayStr(), ts:Date.now(), customerId:'cus-ret', customerName:'Ret Customer', walkin:false, items:[{pid:'prd-ret', name:'Ret Product', qty:2, unit:'bag', rate:500, cost:100, amount:1000, batches:[]}], subtotal:1000, discount:0, total:1000, paid:1000, due:0, cashPaid:1000, method:'cash', by:'admin'});
+      `);
+      const cashBefore = window.cashInHand();
+      const balBefore = window.custBalance(DBget().customers.find(c => c.id === 'cus-ret'));
+      const paysBefore = DBget().payments.length;
+      window.returnSale('sale-ret-cash');
+      await wait(200);
+      doc.getElementById('ret-qty-0').value = '1';
+      window.doReturn('sale-ret-cash');
+      await wait(200);
+      ok('AUDIT M1 cash return reduces Cash in Hand exactly once', window.cashInHand() === cashBefore - 500, 'before=' + cashBefore + ' after=' + window.cashInHand());
+      ok('AUDIT M1 cash return creates no duplicate out-payment', DBget().payments.length === paysBefore);
+      ok('AUDIT M1 cash return does not raise customer balance', window.custBalance(DBget().customers.find(c => c.id === 'cus-ret')) === balBefore);
+      // khata return
+      window.eval(`
+        DB.sales.push({id:'sale-ret-khata', no:'INV-RET-2', date:todayStr(), ts:Date.now(), customerId:'cus-ret', customerName:'Ret Customer', walkin:false, items:[{pid:'prd-ret', name:'Ret Product', qty:2, unit:'bag', rate:500, cost:100, amount:1000, batches:[]}], subtotal:1000, discount:0, total:1000, paid:0, due:1000, cashPaid:0, method:'credit', by:'admin'});
+      `);
+      const balKhataBefore = window.custBalance(DBget().customers.find(c => c.id === 'cus-ret'));
+      window.returnSale('sale-ret-khata');
+      await wait(200);
+      doc.getElementById('ret-qty-0').value = '1';
+      window.doReturn('sale-ret-khata');
+      await wait(200);
+      ok('AUDIT M1 khata return reduces customer due by retAmt', window.custBalance(DBget().customers.find(c => c.id === 'cus-ret')) === balKhataBefore - 500, 'before=' + balKhataBefore);
+      // deleted-product return: qty/total consistent (no refund computed)
+      window.eval(`
+        DB.products = DB.products.filter(p => p.id !== 'prd-ret');
+        DB.sales.push({id:'sale-ret-gone', no:'INV-RET-3', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-ret', name:'Ret Product', qty:2, unit:'bag', rate:500, cost:100, amount:1000, batches:[]}], subtotal:1000, discount:0, total:1000, paid:1000, due:0, cashPaid:1000, method:'cash', by:'admin'});
+      `);
+      window.returnSale('sale-ret-gone');
+      await wait(200);
+      doc.getElementById('ret-qty-0').value = '1';
+      window.doReturn('sale-ret-gone');
+      await wait(200);
+      const goneSale = DBget().sales.find(s => s.id === 'sale-ret-gone');
+      ok('AUDIT M1 deleted-product return leaves total + qty unchanged', goneSale.total === 1000 && goneSale.items[0].qty === 2, 'total=' + goneSale.total + ' qty=' + goneSale.items[0].qty);
+    }
+
+    // ---- M2: supplier Payment Return increases payable; khata shows it on debit side ----
+    {
+      resetDB(); await loginAdmin();
+      window.eval(`
+        DB.suppliers.push({id:'sup-m2', name:'M2 Supplier', phone:'', village:'', opening:0, openingDir:'owed', ts:Date.now()});
+        DB.purchases.push({id:'pur-m2', supplier:'M2 Supplier', total:10000, advance:0, balance:10000, date:todayStr(), ts:Date.now(), items:[], status:'received'});
+        DB.payments.push({id:'pay-m2-out', kind:'supplier', accountId:'sup-m2', accountName:'M2 Supplier', type:'out', amount:3000, date:todayStr(), ts:Date.now(), method:'cash', status:'cleared', no:'M2-1'});
+        DB.payments.push({id:'pay-m2-in', kind:'supplier', accountId:'sup-m2', accountName:'M2 Supplier', type:'in', amount:2000, date:todayStr(), ts:Date.now(), method:'cash', status:'cleared', no:'M2-2'});
+      `);
+      const supM2 = DBget().suppliers.find(s => s.id === 'sup-m2');
+      ok('AUDIT M2 supplier balance: purchase - pay + return', window.supBalance(supM2) === 10000 - 3000 + 2000, 'got ' + window.supBalance(supM2));
+      const keM2 = window.supKhataEntries(supM2);
+      const retEntry = keM2.find(e => e.id === 'pay-m2-in');
+      ok('AUDIT M2 Payment Return on debit side of supplier khata', !!retEntry && retEntry.debit === 2000 && retEntry.credit === 0);
+      ok('AUDIT M2 supplier khata running balance ends at supBalance', keM2.reduce((a, e) => a + (Number(e.debit) || 0) - (Number(e.credit) || 0), 0) === window.supBalance(supM2));
+      ok('AUDIT M2 ac_supBalanceAsOf matches supBalance', window.ac_supBalanceAsOf(supM2, window.todayStr()) === window.supBalance(supM2));
+    }
+
+    // ---- M3: CSV product import is admin-only ----
+    {
+      resetDB(); await loginAdmin(); await goDashA();
+      setStaff();
+      window.eval(`importRows = [{name:'Staff Import Product', sku:'SIP-1', category:'Seed', unit:'bag', cost:1, price:2, stock:1}];`);
+      const prodsBefore = DBget().products.length;
+      window.doImportProducts();
+      await wait(100);
+      ok('AUDIT M3 staff doImportProducts refused', DBget().products.length === prodsBefore && window.eval('importRows.length') === 1);
+      const invHtml = window.vInventory();
+      ok('AUDIT M3 Upload CSV button hidden from staff', invHtml.indexOf('openProductImport') < 0);
+      ok('AUDIT M3 Download Inventory still visible to staff', invHtml.indexOf('downloadInventoryCSV') >= 0);
+      setAdmin();
+      ok('AUDIT M3 Upload CSV button visible to admin', window.vInventory().indexOf('openProductImport') >= 0);
+      window.eval(`importRows = [];`);
+    }
+
+    // ---- M4: expired license blocks doReturn + delSale ----
+    {
+      resetDB(); await loginAdmin(); await goDashA();
+      window.eval(`
+        DB.products.push({id:'prd-m4', name:'M4 Product', sku:'M4-1', category:'Seed', manufacturer:'', unit:'bag', cost:100, price:500, stock:10, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.sales.push({id:'sale-m4', no:'INV-M4-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-m4', name:'M4 Product', qty:1, unit:'bag', rate:500, cost:100, amount:500, batches:[]}], subtotal:500, discount:0, total:500, paid:500, due:0, cashPaid:500, method:'cash', by:'admin'});
+      `);
+      expireLic();
+      const salesBefore = DBget().sales.length;
+      window.delSale('sale-m4');
+      await wait(100);
+      ok('AUDIT M4 expired license blocks delSale', DBget().sales.length === salesBefore && DBget().sales.some(s => s.id === 'sale-m4'));
+      window.doReturn('sale-m4');
+      await wait(100);
+      const s4 = DBget().sales.find(s => s.id === 'sale-m4');
+      ok('AUDIT M4 expired license blocks doReturn', s4.total === 500 && s4.items[0].qty === 1);
+    }
+
+    // ---- M5: purchase receive/adjust/return are admin-only ----
+    {
+      resetDB(); await loginAdmin(); await goDashA();
+      window.eval(`
+        DB.suppliers.push({id:'sup-m5', name:'M5 Supplier', phone:'', village:'', opening:0, openingDir:'owed', ts:Date.now()});
+        DB.purchases.push({id:'pur-m5', supplier:'M5 Supplier', date:todayStr(), ts:Date.now(), items:[{name:'M5 Item', qty:10, unit:'bag', cost:100, amount:1000, recQty:0}], goodsTotal:1000, freight:0, labour:0, otherCost:0, landed:0, total:1000, advance:0, balance:1000, status:'ordered'});
+      `);
+      setStaff();
+      window.doReceive('pur-m5');
+      await wait(100);
+      const purM5 = DBget().purchases.find(o => o.id === 'pur-m5');
+      ok('AUDIT M5 staff cannot receive a purchase', purM5.status === 'ordered' && Number(purM5.items[0].recQty) === 0);
+      const purHtml = window.vPurchases();
+      ok('AUDIT M5 Receive/Adjust/Return buttons hidden from staff', purHtml.indexOf('receivePurchase') < 0 && purHtml.indexOf('adjustReceived') < 0 && purHtml.indexOf('returnPurchase') < 0);
+      setAdmin();
+      const purHtmlA = window.vPurchases();
+      ok('AUDIT M5 Receive button visible to admin', purHtmlA.indexOf('receivePurchase') >= 0);
+    }
+
+    // ---- M6 (button): Bulk Edit needs books permission ----
+    {
+      resetDB(); await loginAdmin(); await goDashA();
+      window.eval(`
+        DB.customers.push({id:'cus-m6', name:'M6 Customer', phone:'', village:'', accType:'regular', ledgerType:'regular', creditLimit:0, opening:0, openingDir:'owed', ts:Date.now()});
+        ctr_bulkSel = {'cus-m6': true};
+      `);
+      setStaff({sell:true, pay:true, books:false, reports:false, settings:false});
+      const accHtml = window.vAccounts();
+      ok('AUDIT M6 Bulk Edit button hidden from staff without books', accHtml.indexOf('ctr_bulkEditModal') < 0);
+      ok('AUDIT M6 Clear selection still available to staff', accHtml.indexOf('ctr_bulkClear') >= 0);
+      setAdmin();
+      ok('AUDIT M6 Bulk Edit button visible to admin', window.vAccounts().indexOf('ctr_bulkEditModal') >= 0);
+      window.eval(`ctr_bulkSel = {};`);
+    }
+
+    // ---- M13: P&L has no double-counted Discount row ----
+    {
+      resetDB(); await loginAdmin();
+      const D0 = window.todayStr();
+      window.eval(`
+        DB.sales.push({id:'sale-m13', no:'INV-M13-1', date:'${D0}', ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'', name:'M13 Item', qty:2, unit:'bag', rate:1000, cost:600, amount:2000, batches:[]}], subtotal:2000, discount:200, total:1800, paid:1800, due:0, cashPaid:1800, method:'cash', by:'admin'});
+        ac_plFrom = '${D0}'; ac_plTo = '${D0}';
+      `);
+      const pl = window.ac_plData(D0, D0);
+      ok('AUDIT M13 P&L arithmetic: Sales - COGS = Gross (no double discount)', pl.salesTotal - pl.cogs === pl.gross, 'sales=' + pl.salesTotal + ' cogs=' + pl.cogs + ' gross=' + pl.gross);
+      ok('AUDIT M13 P&L table has no Discount row', window.ac_vPL().indexOf('Discounts given') < 0);
+    }
+
+    // ---- M14: area ledger splits receivable / payable ----
+    {
+      resetDB(); await loginAdmin();
+      window.eval(`
+        DB.customers.push({id:'cus-m14', name:'M14 Customer', phone:'', village:'M14 Chak', accType:'regular', ledgerType:'regular', creditLimit:0, opening:1600, openingDir:'owed', ts:Date.now()});
+        DB.suppliers.push({id:'sup-m14', name:'M14 Supplier', phone:'', village:'M14 Chak', opening:4000, openingDir:'owed', ts:Date.now()});
+        ac_areaSort='amount'; ac_areaFilter='all'; ac_areaType='all'; ac_areaQ=''; ac_areaZero=false;
+      `);
+      const al14 = window.ac_areaLedgerData();
+      const g14 = al14.groups.find(g => g.area === 'M14 Chak');
+      ok('AUDIT M14 area ledger splits receivable/payable', !!g14 && g14.recv === 1600 && g14.pay === 4000, g14 && JSON.stringify({recv:g14.recv, pay:g14.pay, net:g14.net}));
+      ok('AUDIT M14 area ledger net = recv - pay', !!g14 && g14.net === 1600 - 4000);
+      ok('AUDIT M14 area ledger view shows split totals', window.ac_vAreaLedger().indexOf('Receivable:') >= 0 && window.ac_vAreaLedger().indexOf('Area total:') < 0);
+    }
+
+    // ---- Minors: tombstones / settings merge / sheetCfg / dashboard / advMethod / wipe / logs / guide / demo ----
+    {
+      resetDB(); await loginAdmin();
+      // stockTransfers tombstone (applyTombstones + mergeSheetDB)
+      window.eval(`
+        DB.stockTransfers.push({id:'st-audit', fromWarehouseId:'wh-shop', toWarehouseId:'wh-godown', items:[], date:todayStr(), ts:1000, by:'admin'});
+        recordDelete('st-audit');
+        applyTombstones();
+      `);
+      ok('AUDIT tombstone removes deleted stockTransfer', !DBget().stockTransfers.some(t => t.id === 'st-audit'));
+      window.eval(`
+        DB.stockTransfers.push({id:'st-audit2', fromWarehouseId:'wh-shop', toWarehouseId:'wh-godown', items:[], date:todayStr(), ts:1000, by:'admin'});
+        const remote = JSON.parse(JSON.stringify(DB));
+        remote.deleted.push({id:'st-audit2', ts:2000});
+        mergeSheetDB(remote, Date.now());
+      `);
+      ok('AUDIT mergeSheetDB tombstone removes deleted stockTransfer', !DBget().stockTransfers.some(t => t.id === 'st-audit2'));
+
+      // settings merge: custom category + shop identity + theme from remote
+      window.eval(`
+        DB.settings.customCategories = ['B Category'];
+        DB.settings.shopName = '';
+        const remoteB = JSON.parse(JSON.stringify(DB));
+        remoteB.settings.customCategories = ['A Category', 'B Category'];
+        remoteB.settings.shopName = 'Remote Shop';
+        remoteB.settings.theme = {preset:'teal', primary:'#0f766e', accent:'#a86a12'};
+        remoteB.settings.license = {key:'AMPOS-FAKE-KEY', type:'lifetime', activatedAt:1, expiresAt:null, status:'active', lastCheck:1};
+        mergeSheetDB(remoteB, Date.now());
+      `);
+      ok('AUDIT settings merge unions customCategories', DBget().settings.customCategories.indexOf('A Category') >= 0 && DBget().settings.customCategories.indexOf('B Category') >= 0);
+      ok('AUDIT settings merge takes remote shopName when local empty', DBget().settings.shopName === 'Remote Shop');
+      ok('AUDIT settings merge takes remote theme when local is default', DBget().settings.theme && DBget().settings.theme.preset === 'teal');
+      ok('AUDIT settings merge never touches license', DBget().settings.license.key === AUD_LIC);
+
+      // sheetCfg reads DB only, never the DOM
+      window.go('settings');
+      await wait(600);
+      window.eval(`DB.settings.syncMode = 'central'; DB.settings.sheetSync = true; DB.settings.sheetUrl = '';`);
+      doc.getElementById('s-syncmode').value = 'custom';
+      window.syncModeChanged();
+      doc.getElementById('s-sheeturl').value = 'https://evil.example/exec';
+      const cfgAudit = window.sheetCfg();
+      ok('AUDIT sheetCfg ignores unsaved DOM inputs', cfgAudit.mode === 'central' && cfgAudit.on === true && cfgAudit.url.indexOf('script.google.com') >= 0, JSON.stringify(cfgAudit));
+
+      // dashboard: div balance + split cash + recent today
+      resetDB(); await loginAdmin(); await goDashA();
+      window.eval(`
+        DB.sales.push({id:'sale-dash-old', no:'INV-OLD-1', date:todayStr(new Date(Date.now()-86400000)), ts:Date.now()-86400000, customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:9000, discount:0, total:9000, paid:9000, due:0, cashPaid:9000, method:'cash', by:'admin'});
+        DB.sales.push({id:'sale-dash-split', no:'INV-SPLIT-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:10000, discount:0, total:10000, paid:10000, due:0, cashPaid:4000, method:'split', by:'admin'});
+        DB.sales.push({id:'sale-dash-cash', no:'INV-CASH-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:1000, discount:0, total:1000, paid:1000, due:0, cashPaid:1000, method:'cash', by:'admin'});
+      `);
+      const dashHtml = window.vDashboard();
+      const opens = (dashHtml.match(/<div[\s>]/g) || []).length;
+      const closes = (dashHtml.match(/<\/div>/g) || []).length;
+      ok('AUDIT dashboard div tags balanced', opens === closes, 'opens=' + opens + ' closes=' + closes);
+      ok("AUDIT Today's Cash Sale counts split at cash portion only", /Today's Cash Sale[\s\S]{0,300}Rs 5,000/.test(dashHtml));
+      ok('AUDIT Recent Sales Today shows only today', dashHtml.indexOf('INV-SPLIT-1') >= 0 && dashHtml.indexOf('INV-CASH-1') >= 0 && dashHtml.indexOf('INV-OLD-1') < 0);
+
+      // purchase advance method: bank advance does not touch cash
+      resetDB(); await loginAdmin();
+      window.eval(`DB.settings.openingCash = 0;`);
+      const cash0 = window.cashInHand();
+      window.eval(`
+        DB.purchases.push({id:'pur-adv-bank', supplier:'Adv Bank Sup', date:todayStr(), ts:Date.now(), items:[], goodsTotal:5000, freight:0, labour:0, otherCost:0, landed:0, total:5000, advance:5000, advMethod:'bank', balance:0, status:'ordered'});
+        DB.purchases.push({id:'pur-adv-cash', supplier:'Adv Cash Sup', date:todayStr(), ts:Date.now(), items:[], goodsTotal:3000, freight:0, labour:0, otherCost:0, landed:0, total:3000, advance:3000, advMethod:'cash', balance:0, status:'ordered'});
+        DB.purchases.push({id:'pur-adv-legacy', supplier:'Adv Legacy Sup', date:todayStr(), ts:Date.now(), items:[], goodsTotal:2000, freight:0, labour:0, otherCost:0, landed:0, total:2000, advance:2000, balance:0, status:'ordered'});
+        migrateDB();
+      `);
+      ok('AUDIT bank advance does not reduce Cash in Hand; cash + legacy do', window.cashInHand() === cash0 - 3000 - 2000, 'got ' + window.cashInHand() + ' base=' + cash0);
+      ok('AUDIT migrateDB defaults old purchases to cash advance', DBget().purchases.find(p => p.id === 'pur-adv-legacy').advMethod === 'cash');
+      window.openPurchase();
+      await wait(100);
+      const advSel = doc.getElementById('po-advmethod');
+      ok('AUDIT purchase form has advance method field (default cash)', !!advSel && advSel.value === 'cash');
+      window.closeModal();
+
+      // seedDB deleted array + wipe preserves tombstones + wipe log persists
+      ok('AUDIT seedDB includes deleted array', Array.isArray(window.eval('seedDB().deleted')));
+      resetDB(); await loginAdmin();
+      window.eval(`DB.deleted.push({id:'tomb-audit', ts:Date.now()}); DB.sales.push({id:'sale-wipe', no:'INV-WIPE-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:100, discount:0, total:100, paid:100, due:0, cashPaid:100, method:'cash', by:'admin'});`);
+      window.wipeAll();
+      await wait(300);
+      doc.getElementById('wipe-confirm').value = 'DELETE';
+      doc.getElementById('wipe-pin').value = '1234';
+      window.doWipeAll();
+      await wait(2500);
+      ok('AUDIT wipe preserves tombstones', DBget().deleted.some(d => d.id === 'tomb-audit'));
+      ok('AUDIT wipe log persists (log before saveDB)', DBget().logs[0] && DBget().logs[0].action === 'All data wiped', DBget().logs[0] && DBget().logs[0].action);
+      ok('AUDIT wipe clears sales', DBget().sales.length === 0);
+
+      // failed-login log persists
+      resetDB(); await loginAdmin();
+      let loginSaves = 0;
+      const realSaveLogin = window.saveDB;
+      window.saveDB = function () { loginSaves++; return realSaveLogin.apply(this, arguments); };
+      doc.getElementById('login-user').value = 'admin';
+      doc.getElementById('login-pass').value = 'wrongpass';
+      loginSaves = 0;
+      window.doLogin();
+      await wait(200);
+      ok('AUDIT failed login persists its log entry', loginSaves >= 1 && DBget().logs.some(l => l.action === 'Login failed'), 'saves=' + loginSaves);
+      window.saveDB = realSaveLogin;
+
+      // print log persists (ac_printPL)
+      resetDB(); await loginAdmin();
+      let printSaves = 0;
+      const realSavePrint = window.saveDB;
+      window.saveDB = function () { printSaves++; return realSavePrint.apply(this, arguments); };
+      printSaves = 0;
+      window.ac_printPL();
+      await wait(100);
+      ok('AUDIT print log persists via saveDB', printSaves >= 1 && DBget().logs[0] && DBget().logs[0].action === 'P&L printed', 'saves=' + printSaves);
+      window.saveDB = realSavePrint;
+
+      // ux_driveBackup logs before saving
+      resetDB(); await loginAdmin();
+      let logAtSave = null;
+      const realSaveDrive = window.saveDB;
+      window.saveDB = function () { const l0 = DBget().logs[0]; logAtSave = l0 ? l0.action : null; return realSaveDrive.apply(this, arguments); };
+      window.eval(`DB.settings.driveFolderPath = '/fake/Drive';`);
+      logAtSave = null;
+      await window.ux_driveBackup(false);
+      ok('AUDIT drive backup logs before saving', logAtSave === 'Drive backup downloaded', 'logAtSave=' + logAtSave);
+      window.saveDB = realSaveDrive;
+
+      // guide articles
+      const startArt = window.eval('UX_ARTICLES.find(a => a.id === "start")');
+      ok('AUDIT guide start article has no Admin PIN', JSON.stringify(startArt).indexOf('PIN') < 0 && JSON.stringify(startArt).indexOf('password') >= 0);
+      const profitArt = window.eval('UX_ARTICLES.find(a => a.id === "profit")');
+      ok('AUDIT guide profit article says FEFO not FIFO', JSON.stringify(profitArt).indexOf('FEFO') >= 0 && JSON.stringify(profitArt).indexOf('FIFO') < 0);
+
+      // demo seed: lowercase company categories + split sales fully paid
+      resetDB(); await loginAdmin();
+      ok('AUDIT demo load succeeds', window.ux_loadDemoData() === true);
+      const demoCmps = DBget().companies.filter(c => c.demo);
+      ok('AUDIT demo companies use lowercase categories', demoCmps.length === 6 && demoCmps.every(c => ['fertilizer', 'pesticide', 'seed', 'other'].indexOf(c.category) >= 0), demoCmps.map(c => c.category).join(','));
+      const demoSplit = DBget().sales.filter(s => s.demo && s.method === 'split');
+      ok('AUDIT demo split sales fully paid (due 0)', demoSplit.length > 0 && demoSplit.every(s => s.due === 0 && s.paid === s.total), 'split=' + demoSplit.length);
+      window.ux_wipeDemoData();
+    }
+  } catch (e) { ok('AUDIT section threw: ' + (e && e.message || e), false); }
 
   } catch (e) {
     t.push(['FAIL exception: ' + (e && e.stack || e), false]);

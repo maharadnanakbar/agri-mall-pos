@@ -477,7 +477,6 @@ try{
   if(typeof MAIN_VIEWS!=='undefined' && MAIN_VIEWS.indexOf('recovery')<0) MAIN_VIEWS.push('recovery');
   try{ buildNav(); }catch(e){} /* sidebar mein Recovery tab dikhao */
 }catch(e){}
-try{ FKEY_VIEWS['F11']='recovery'; }catch(e){}
 /* --- Sale invoice detail modal (search se exact detail) --- */
 window.viewSaleModal = function(id){
   try{
@@ -574,7 +573,7 @@ try{
 }catch(e){}
 /* --- Keyboard shortcuts (F1 se start, pooray app mein) --- */
 var VIEW_KEYS = {'1':'dashboard','2':'sales','3':'payments','4':'inventory','5':'purchases','6':'suppliers','7':'reports','8':'settings','9':'accounts'};
-var FKEY_VIEWS = {'F1':'dashboard','F2':'newsale','F3':'sales','F4':'payments','F5':'inventory','F6':'purchases','F7':'suppliers','F8':'reports','F9':'settings','F10':'accounts'};
+var FKEY_VIEWS = {'F1':'dashboard','F2':'newsale','F3':'sales','F4':'payments','F5':'inventory','F6':'purchases','F7':'suppliers','F8':'reports','F9':'settings','F10':'accounts','F11':'recovery'};
 document.addEventListener('keydown', function(e){
   var tag = (e.target && e.target.tagName || '').toLowerCase();
   var typing = tag==='input'||tag==='textarea'||tag==='select'||(e.target&&e.target.isContentEditable);
@@ -644,7 +643,7 @@ try{
     toggleAmt = function(){ _toggleAmt_orig(); try{ updateStatusBar(); }catch(x){} };
   }
 }catch(x){}
-/* --- WhatsApp: wa.me link system browser mein kholo (window.open WebView mein atka rehta hai) --- */
+/* --- WhatsApp: system browser mein seedha WhatsApp Web kholo (window.open WebView mein atka rehta hai) --- */
 try{
   if(typeof waOpen==='function'){
     var _waOpen_orig = waOpen;
@@ -652,10 +651,15 @@ try{
       try{
         var n = (typeof waPhone==='function') ? waPhone(phone) : phone;
         if(!n){ try{ toast("Is ka phone number nahi hai — pehle number save karein.", "err"); }catch(e){} return; }
-        var url = "https://wa.me/"+n+"?text="+encodeURIComponent(text||"");
-        if(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke==='function'){
-          window.__TAURI__.core.invoke('plugin:opener|open_url', {url:url})
-            .catch(function(){ try{ _waOpen_orig(phone, text); }catch(e){} });
+        /* Tauri v2 mein window.__TAURI__ maujood NAHI hota (withGlobalTauri
+           default off hai) — sirf __TAURI_INTERNALS__ hota hai. Is liye bridge
+           ka invoke() use karo jo dono check karta hai (pehle wala wrapper
+           sirf __TAURI__ check karta tha, is liye opener kabhi call hi nahi
+           hota tha aur button dabane par kuch nahi hota tha). */
+        if(IS_TAURI){
+          var url = "https://web.whatsapp.com/send?phone="+n+"&text="+encodeURIComponent(text||"");
+          invoke('plugin:opener|open_url', {url:url})
+            .catch(function(){ try{ toast("WhatsApp kholne mein masla hua — dobara koshish karein.", "err"); }catch(e){} try{ _waOpen_orig(phone, text); }catch(e){} });
           return;
         }
       }catch(e){}
@@ -787,7 +791,9 @@ def main():
     print(f"base: {BASE.name} ({orig_len} chars)")
 
     # 1. title
-    html = html.replace("<title>Rcpt-017-0002</title>", "<title>Agri Mall POS</title>")
+    _old_title = "<title>Rcpt-017-0002</title>"
+    assert _old_title in html, "base title not found"
+    html = html.replace(_old_title, "<title>Agri Mall POS</title>")
 
     # 2. head injections (after v30 styles so overrides win)
     assert "</head>" in html
@@ -799,7 +805,7 @@ def main():
 
     # 4. status bar before modal-root (version auto-syncs from tauri.conf.json every build)
     assert 'id="modal-root"' in html
-    _ver = json.load(open('src-tauri/tauri.conf.json', encoding='utf-8'))['version']
+    _ver = json.loads((ROOT / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))["version"]
     html = html.replace('<div id="modal-root"', STATUSBAR_HTML.replace('__APP_VERSION__', 'v'+_ver+'-desktop') + '\n<div id="modal-root"', 1)
 
     # 5a. dashboard chart days: for(let i=6;i>=0;i--) -> settings-driven

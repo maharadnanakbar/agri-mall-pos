@@ -84,6 +84,25 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ev(adminSession);
     ok('last admin cannot be deactivated', ev(`Users.updateUser(DB.users[0].id, {active:false}).ok === false`));
     ok('last admin cannot be demoted', ev(`Users.updateUser(DB.users[0].id, {role:'staff'}).ok === false`));
+    // ---- AUDIT M7: admin→staff demotion resets permissions (fail-closed) ----
+    const admin2 = ev(`Users.createUser({username:'admin2', name:'Admin Two', password:'admin1234', role:'admin'}, {system:true})`);
+    ok('AUDIT M7 second admin created', admin2.ok === true);
+    const dem = ev(`Users.updateUser(DB.users.find(u=>u.username==='admin2').id, {role:'staff'})`);
+    ok('AUDIT M7 demote second admin succeeds', dem.ok === true);
+    ok('AUDIT M7 demotion resets permissions to empty', ev(`JSON.stringify(DB.users.find(u=>u.username==='admin2').permissions) === '{}'`));
+    ok('AUDIT M7 demoted staff has no sell permission', ev(`DB.users.find(u=>u.username==='admin2').permissions.sell !== true`));
+    // role switch in the user form unticks all permission boxes
+    window.usr_userForm(DBget().users.find(u => u.username === 'admin2').id);
+    await wait(100);
+    doc.getElementById('usr-f-role').value = 'admin';
+    window.usr_roleChanged();
+    const allChecked = [...doc.querySelectorAll('#usr-f-perms input')].every(c => c.checked);
+    doc.getElementById('usr-f-role').value = 'staff';
+    window.usr_roleChanged();
+    const allUnchecked = [...doc.querySelectorAll('#usr-f-perms input')].every(c => !c.checked);
+    ok('AUDIT M7 switching to admin force-checks all boxes', allChecked);
+    ok('AUDIT M7 switching admin->staff unticks all boxes', allUnchecked);
+    window.closeModal();
     ev(`session = null`);
 
     // ---- login flow (needs integrated login rework) ----

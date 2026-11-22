@@ -258,6 +258,7 @@ function wh_transferStock(productId, batchId, fromWid, toWid, qty, note){
   return {ok:true, msg:"", transfer:tr};
 }
 function wh_doTransfer(){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin stock transfer kar sakta hai.", "err"); return; }
   var p=prodById(wh_trPid);
   var b=p ? (p.batches||[]).find(function(x){ return x.id===wh_trBid; }) : null;
