@@ -95,7 +95,7 @@ const list0 = post({ action: 'admin', op: 'list', passcode: 'test1234' });
 check('list empty ok', list0.ok === true && list0.clients.length === 0);
 check('issue without shop rejected', post({ action: 'admin', op: 'issue', passcode: 'test1234', data: { shopName: '' } }).ok === false);
 const k1 = post({ action: 'admin', op: 'issue', passcode: 'test1234', data: { shopName: 'Test Shop', owner: 'Ali', phone: '03001234567', type: 'year', notes: '' } });
-check('issue year ok', k1.ok === true && /^ASPOS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(k1.key), k1);
+check('issue year ok', k1.ok === true && /^AMPOS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(k1.key), k1);
 const k2 = post({ action: 'admin', op: 'issue', passcode: 'test1234', data: { shopName: 'Life Shop', type: 'lifetime' } });
 check('issue lifetime ok', k2.ok === true && k2.key !== k1.key, k2);
 const list2 = post({ action: 'admin', op: 'list', passcode: 'test1234' });
@@ -200,6 +200,19 @@ check('panel has no hardcoded price', !/25000|30000|50000/.test(html));
 check('panel script has v3 functions', ['buildCSV', 'csvCell', 'renderRenewals', 'renderActivity', 'saveSettings', 'fmtRs', 'downloadCSV', 'filteredClients'].every(f => sm[1].includes('function ' + f)));
 check('panel script has no backslash (v3 code included)', !sm[1].includes('\\'));
 
+// ---------- v1.2.0 panel polish + additions ----------
+check('panel has branded header bar', html.includes('class="topbar"') && html.includes('LICENSE ADMIN'));
+check('panel has logo in header', html.includes('data:image/png;base64'));
+check('panel has top nav', html.includes('class="topnav"') && html.includes('href="#sec-dashboard"') && html.includes('href="#sec-clients"') && html.includes('href="#sec-settings"') && html.includes('href="#activity-card"'));
+check('panel has change-passcode UI', html.includes('id="cp-old"') && html.includes('id="cp-new"') && html.includes('onclick="changePassForm()"'));
+check('panel has revenue chart container', html.includes('id="chart-revenue"'));
+check('panel has client detail modal', html.includes('id="detail-modal"') && html.includes('id="detail-body"') && html.includes('onclick="closeDetail()"'));
+check('panel has activity CSV export', html.includes('onclick="downloadActivityCSV()"'));
+check('panel script has v1.2.0 functions', ['revenueBuckets', 'svgRevBars', 'renderRevenue', 'showDetail', 'closeDetail', 'changePassForm', 'buildActivityCSV', 'downloadActivityCSV'].every(f => sm[1].includes('function ' + f)));
+check('panel KPI cards have icons', sm[1].includes('class="ic"'));
+check('panel rows open detail view', sm[1].includes('data-act="showDetail"'));
+check('panel keeps all v3 sections', html.includes('id="kpi-row"') && html.includes('id="renewals-list"') && html.includes('id="activity-list"') && html.includes('id="s-year"') && html.includes('id="f-status"'));
+
 // ---------- panel init() DOM smoke test ----------
 // Fake DOM + fetch stub: init() must show the passcode-setup form when
 // the server says no passcode is set yet.
@@ -243,8 +256,8 @@ check('panel script has no backslash (v3 code included)', !sm[1].includes('\\'))
   check('init keeps login form hidden (passcodeSet=false)', els['login-normal']._cls.has('hidden'));
   // v3: CSV builder + revenue + filters (run inside the panel vm context)
   const csv = domSandbox.buildCSV([
-    { shopName: 'Ahmed, Agro', owner: 'Ali "Boss" Khan', phone: '03001234567', key: 'ASPOS-AAAA-BBBB-CCCC-DDDD', type: 'year', status: 'active', activatedAt: Date.UTC(2026, 0, 15), expiresAt: Date.UTC(2027, 0, 15), daysLeft: 365 },
-    { shopName: 'Simple Shop', owner: '', phone: '', key: 'ASPOS-EEEE-FFFF-GGGG-HHHH', type: 'lifetime', status: 'issued', activatedAt: null, expiresAt: null, daysLeft: null },
+    { shopName: 'Ahmed, Agro', owner: 'Ali "Boss" Khan', phone: '03001234567', key: 'AMPOS-AAAA-BBBB-CCCC-DDDD', type: 'year', status: 'active', activatedAt: Date.UTC(2026, 0, 15), expiresAt: Date.UTC(2027, 0, 15), daysLeft: 365 },
+    { shopName: 'Simple Shop', owner: '', phone: '', key: 'AMPOS-EEEE-FFFF-GGGG-HHHH', type: 'lifetime', status: 'issued', activatedAt: null, expiresAt: null, daysLeft: null },
   ]);
   const csvLines = csv.split('\n');
   check('CSV header correct', csvLines[0] === 'Shop,Owner,Phone,Key,Type,Status,Activated,Expiry,Days Left', csvLines[0]);
@@ -268,6 +281,52 @@ check('panel script has no backslash (v3 code included)', !sm[1].includes('\\'))
   els['f-status'].value = '';
   els['f-type-filter'].value = 'lifetime';
   check('filteredClients type filter', domSandbox.filteredClients().length === 1 && domSandbox.filteredClients()[0].key === 'K2');
+  // v1.2.0: activity CSV builder
+  domSandbox.ACTIVITY = [
+    { time: Date.UTC(2026, 0, 15, 10, 30), action: 'issued', shopName: 'Ahmed, Agro', key: 'AMPOS-AAAA-BBBB-CCCC-DDDD', detail: '1-Year' },
+    { time: Date.UTC(2026, 0, 16, 11, 0), action: 'activated', shopName: 'Simple Shop', key: 'AMPOS-EEEE-FFFF-GGGG-HHHH', detail: '' },
+  ];
+  const acsv = domSandbox.buildActivityCSV();
+  check('activity CSV header correct', acsv.split('\n')[0] === 'Time,Action,Shop,Key,Detail', acsv.split('\n')[0]);
+  check('activity CSV quotes comma field', acsv.includes('"Ahmed, Agro"'), acsv);
+  check('activity CSV has header + 2 rows', acsv.split('\n').length === 3, acsv.split('\n').length);
+  // v1.2.0: revenue buckets (only active counted)
+  domSandbox.SETTINGS = { priceYear: 7000, priceLifetime: 25000 };
+  const nowM = new Date();
+  domSandbox.CLIENTS = [
+    { shopName: 'A', key: 'K1', type: 'year', status: 'active', activatedAt: Date.UTC(nowM.getFullYear(), nowM.getMonth(), 5) },
+    { shopName: 'B', key: 'K2', type: 'lifetime', status: 'active', activatedAt: Date.UTC(nowM.getFullYear(), nowM.getMonth(), 6) },
+    { shopName: 'C', key: 'K3', type: 'year', status: 'issued', activatedAt: Date.UTC(nowM.getFullYear(), nowM.getMonth(), 7) },
+  ];
+  const rb = domSandbox.revenueBuckets();
+  const thisMonth = rb[rb.length - 1];
+  check('revenueBuckets sums active only', thisMonth.rev === 32000, thisMonth);
+  domSandbox.SETTINGS = { priceYear: null, priceLifetime: null };
+  check('revenueBuckets null when prices unset', domSandbox.revenueBuckets() === null);
+  // v1.2.0: client detail view
+  domSandbox.CLIENTS = [
+    { shopName: 'Detail Shop', owner: 'Ali', phone: '03001234567', key: 'AMPOS-DETA-IL00-0000', type: 'year', status: 'active', activatedAt: Date.UTC(2026, 0, 10), expiresAt: Date.UTC(2027, 0, 10), lastCheck: Date.UTC(2026, 0, 20), daysLeft: 300, notes: 'Paid', machineId: 'm-test-123' },
+  ];
+  domSandbox.ACTIVITY = [
+    { time: Date.UTC(2026, 0, 10), action: 'activated', shopName: 'Detail Shop', key: 'AMPOS-DETA-IL00-0000', detail: '' },
+    { time: Date.UTC(2026, 0, 9), action: 'issued', shopName: 'Other Shop', key: 'AMPOS-OTHE-R000-0000', detail: '' },
+  ];
+  domSandbox.showDetail('AMPOS-DETA-IL00-0000');
+  check('showDetail shows client fields', els['detail-body'].innerHTML.includes('AMPOS-DETA-IL00-0000') && els['detail-body'].innerHTML.includes('m-test-123') && els['detail-body'].innerHTML.includes('Detail Shop'));
+  check('showDetail filters activity by key', els['detail-body'].innerHTML.includes('license activate hui') && !els['detail-body'].innerHTML.includes('Other Shop'));
+  check('showDetail opens modal', !els['detail-modal']._cls.has('hidden'));
+  domSandbox.closeDetail();
+  check('closeDetail hides modal', els['detail-modal']._cls.has('hidden'));
+  domSandbox.showDetail('AMPOS-NOPE-0000-0000');
+  check('showDetail unknown key does nothing', els['detail-modal']._cls.has('hidden'));
+  // v1.2.0: change-passcode form validation (no server round-trip)
+  domSandbox.document.getElementById('cp-old'); domSandbox.document.getElementById('cp-new'); domSandbox.document.getElementById('cp-msg');
+  els['cp-old'].value = ''; els['cp-new'].value = '';
+  domSandbox.changePassForm();
+  check('changePassForm needs both fields', els['cp-msg'].textContent === 'Dono passcode likhein.');
+  els['cp-old'].value = 'oldpass'; els['cp-new'].value = 'abc';
+  domSandbox.changePassForm();
+  check('changePassForm rejects short new passcode', els['cp-msg'].textContent === 'Naya passcode kam az kam 4 harf ka ho.');
   finish();
 })();
 

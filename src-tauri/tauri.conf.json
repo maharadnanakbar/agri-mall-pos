@@ -24,6 +24,7 @@
     "active": true,
     "category": "Business",
     "icon": [
+      "icons/icon.png",
       "icons/icon.ico"
     ],
     "shortDescription": "Agri Mall POS \u2014 pesticide, seed & fertilizer shop billing software",
@@ -31,5 +32,5 @@
   },
   "identifier": "com.agrimall.pos",
   "productName": "Agri Mall POS",
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

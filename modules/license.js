@@ -5,7 +5,7 @@
      - "year":     1-year licence, expiresAt = activatedAt + 365 days
      - "lifetime": no expiry (expiresAt = null)
 
-   Key format: ASPOS-XXXX-XXXX-XXXX-XXXX — 4th group is a checksum of the
+   Key format: AMPOS-XXXX-XXXX-XXXX-XXXX — 4th group is a checksum of the
    first three (same algorithm in license-server/Code.gs). The app checks
    format + checksum locally; the server sheet lookup is the real check.
 
@@ -46,16 +46,16 @@ var License = (function(){
     for(var j = 0; j < 4; j++){ out += ALPH[n % 32]; n = Math.floor(n / 32); }
     return out;
   }
-  // "aspos-abcd efgh-ijkl-mnop" / dashes optional -> "ASPOS-ABCD-EFGH-IJKL-MNOP"
+  // "ampos-abcd efgh-ijkl-mnop" / dashes optional -> "AMPOS-ABCD-EFGH-IJKL-MNOP"
   function normalizeKey(key){
     if(!key) return "";
     var k = String(key).toUpperCase().replace(/[^A-Z0-9]/g, "");
-    if(k.indexOf("ASPOS") === 0) k = k.slice(5);
+    if(k.indexOf("AMPOS") === 0) k = k.slice(5);
     if(k.length !== 16) return String(key).toUpperCase().trim();
-    return "ASPOS-" + k.slice(0, 4) + "-" + k.slice(4, 8) + "-" + k.slice(8, 12) + "-" + k.slice(12, 16);
+    return "AMPOS-" + k.slice(0, 4) + "-" + k.slice(4, 8) + "-" + k.slice(8, 12) + "-" + k.slice(12, 16);
   }
   function formatValid(key){
-    return /^ASPOS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(normalizeKey(key));
+    return /^AMPOS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(normalizeKey(key));
   }
   function checksumValid(key){
     var k = normalizeKey(key);
@@ -165,7 +165,7 @@ var License = (function(){
   /* ---------- activation ---------- */
   function activate(key){
     var k = normalizeKey(key);
-    if(!formatValid(k)) return Promise.resolve({ ok:false, reason:"Key ka format ghalat hai. Key is tarah honi chahiye: ASPOS-XXXX-XXXX-XXXX-XXXX" });
+    if(!formatValid(k)) return Promise.resolve({ ok:false, reason:"Key ka format ghalat hai. Key is tarah honi chahiye: AMPOS-XXXX-XXXX-XXXX-XXXX" });
     if(!checksumValid(k)) return Promise.resolve({ ok:false, reason:"Key ghalat hai — harf dobara check karein." });
     if(!endpointConfigured()) return Promise.resolve({ ok:false, reason:"License server abhi set nahi hua — Akbar se rabta karein." });
     return callApi("activate", { key:k, machineId:machineId() }).then(function(j){

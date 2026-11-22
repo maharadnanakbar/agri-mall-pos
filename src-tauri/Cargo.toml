@@ -1,6 +1,6 @@
 [package]
 name = "agri-mall-pos"
-version = "1.1.0"
+version = "1.2.0"
 description = "Akbar Sons Agro Traders — POS billing software (Windows desktop)"
 authors = ["Akbar Sons Agro Traders"]
 edition = "2021"

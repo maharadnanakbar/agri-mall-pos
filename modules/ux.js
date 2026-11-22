@@ -236,7 +236,7 @@ function ux_tauriInvoke(cmd, args){
 }
 function ux_driveFileName(){
   const d = new Date(), p = n => String(n).padStart(2, "0");
-  return "AkbarSons-POS-drive-backup-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + ".json";
+  return "AgriMallPOS-drive-backup-" + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + "-" + p(d.getHours()) + p(d.getMinutes()) + ".json";
 }
 function ux_driveStatusText(){
   const t = DB.settings.lastDriveAt;
@@ -455,16 +455,29 @@ function ux_vRegisters(){
 }
 
 /* ================= 5. DEMO DATASET + ONE-CLICK WIPE =================
-   loadDemoData(): 5 products, 3 customers, 2 suppliers, 3 sales,
-   2 purchases, 2 payments — sab "Demo ..." naam, sab demo:true.
+   loadDemoData(): poori shop jaisa realistic demo dataset — 20 products,
+   12 customers, 7 suppliers, 6 companies, 1 warehouse, 24 sales, 12
+   purchases, 35 payments, 4 cheques, 4 journals, 2 stock transfers,
+   3 holds, 6 temp-ledger entries, 2 parked sales, 2 staff users,
+   4 login-history entries — kul 144 records, sab demo:true.
+   Naam/gaaon/rates asal dukaano jaisi hain (Sona Urea, DAP, losan seed,
+   Lambda spray waghera) taake kharidne wala har function check aur
+   dikha sake. Dates hamesha seed-time se relative hoti hain (aaj - N
+   din, pichhle ~60 din mein phaili hui) — demo hamesha taaza lagta hai
+   aur dashboard (7-day chart, totals, alerts) kabhi khaali nahi hota.
+   Balances consistent hain: khata/supplier/cash sales + payments +
+   journals se bante hain (Cash in Hand positive rehta hai).
    Dobara load karne par duplicate NAHI banta (ux_demoExists guard).
-   Demo purchases "ordered" hain (receive flow demo karne ke liye);
-   demo sales history records hain — stock FIFO se nahi kat-ti (stock
-   products par seedha set hai). wipeDemoData(): sab demo:true records
-   tombstones ke saath delete — asli data ko kuch nahi hota. */
+   Demo purchases mix hain (received/partial/ordered — receive flow demo
+   karne ke liye); demo sales history records hain — stock FIFO se nahi
+   kat-ti (stock products par seedha set hai). wipeDemoData(): sab
+   demo:true records tombstones ke saath delete — asli data ko kuch
+   nahi hota. Demo staff login: demo.cashier / demo1234 aur
+   demo.helper / demo1234 (donon Staff role). */
+var ux_DEMO_KEYS = ["products", "customers", "suppliers", "companies", "warehouses", "sales", "purchases", "payments", "cheques", "journals", "stockTransfers", "holds", "tempLedger", "parked", "users", "loginHistory"];
 function ux_demoCount(){
   const out = {};
-  ["products", "customers", "suppliers", "sales", "purchases", "payments"].forEach(k => {
+  ux_DEMO_KEYS.forEach(k => {
     out[k] = (DB[k] || []).filter(r => r && r.demo).length;
   });
   out.total = Object.keys(out).reduce((a, k) => a + out[k], 0);
@@ -474,58 +487,279 @@ function ux_demoExists(){ return ux_demoCount().total > 0; }
 function ux_loadDemoData(){
   if(!isAdmin()){ toast("Sirf Admin demo data load kar sakta hai.", "err"); return false; }
   if(ux_demoExists()){ toast("Demo data pehle se maujood hai — dobara load nahi hoga.", "err"); return false; }
-  const t = Date.now(), d = todayStr();
-  const mkBatch = (qty, cost, expiry, batchNo) => ({id:uid("bt"), qty:qty, origQty:qty, cost:cost, date:d, ref:"opening balance", expiry:expiry || "", batchNo:batchNo || "", mfg:""});
-  const prods = [
-    {id:uid("prd"), ts:t, name:"Demo Pesticide Spray 1L", sku:"DEMO-001", barcode:"", category:"Pesticide", manufacturer:"Demo Supplier One", unit:"bottle", cost:500, price:800, stock:20, batches:[mkBatch(20, 500, "2027-06-30", "DEMO-B1")], alertQty:5, batchNo:"DEMO-B1", mfg:"", exp:"2027-06-30", notes:"Demo product", active:true, demo:true},
-    {id:uid("prd"), ts:t, name:"Demo Wheat Seed", sku:"DEMO-002", barcode:"", category:"Seed", manufacturer:"Demo Supplier One", unit:"kg", cost:140, price:180, stock:50, batches:[mkBatch(50, 140, "2027-12-31", "DEMO-B2")], alertQty:5, batchNo:"DEMO-B2", mfg:"", exp:"2027-12-31", notes:"Demo product", active:true, demo:true},
-    {id:uid("prd"), ts:t, name:"Demo Urea Fertilizer", sku:"DEMO-003", barcode:"", category:"Fertilizer", manufacturer:"Demo Supplier Two", unit:"bag", cost:3800, price:4200, stock:10, batches:[mkBatch(10, 3800, "", "DEMO-B3")], alertQty:2, batchNo:"DEMO-B3", mfg:"", exp:"", notes:"Demo product", active:true, demo:true},
-    {id:uid("prd"), ts:t, name:"Demo Cotton Seed", sku:"DEMO-004", barcode:"", category:"Seed", manufacturer:"Demo Supplier Two", unit:"kg", cost:900, price:1200, stock:25, batches:[mkBatch(25, 900, "2027-12-31", "DEMO-B4")], alertQty:5, batchNo:"DEMO-B4", mfg:"", exp:"2027-12-31", notes:"Demo product", active:true, demo:true},
-    {id:uid("prd"), ts:t, name:"Demo Weedicide 500ml", sku:"DEMO-005", barcode:"", category:"Pesticide", manufacturer:"Demo Supplier One", unit:"bottle", cost:650, price:950, stock:15, batches:[mkBatch(15, 650, "2027-09-30", "DEMO-B5")], alertQty:5, batchNo:"DEMO-B5", mfg:"", exp:"2027-09-30", notes:"Demo product", active:true, demo:true}
+  const t = Date.now();
+  // Relative dates: D(n) = aaj se n din pehle (n negative = mustaqbil).
+  const D = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return todayStr(d); };
+  const T = (daysAgo, hh, mm) => { const d = new Date(); d.setDate(d.getDate() - daysAgo); d.setHours(hh || 10, mm || 0, 0, 0); return d.getTime(); };
+  let dSeq = 0;
+  const dUid = (p) => uid(p) + "-" + (++dSeq); // load ke andar guaranteed-unique ids
+  const invSeq = {}, rcptSeq = {};
+  const invNo = (ds) => { const k = ds.replace(/-/g, ""); invSeq[k] = (invSeq[k] || 0) + 1; return "INV-" + k + "-" + String(invSeq[k]).padStart(4, "0"); };
+  const rcptNo = (ds) => { const k = ds.replace(/-/g, ""); rcptSeq[k] = (rcptSeq[k] || 0) + 1; return "INV-RCPT-" + k + "-" + String(rcptSeq[k]).padStart(4, "0"); };
+
+  // ---- Companies (6) ----
+  const cmps = [
+    ["Sona Fertilizers", "national", "Fertilizer", "0300-1112233", "Layyah"],
+    ["FFC", "national", "Fertilizer", "0300-2223344", "Layyah"],
+    ["Engro Fertilizers", "multinational", "Fertilizer", "0300-3334455", "Multan"],
+    ["Agronic Pakistan", "national", "Pesticide", "0300-4445566", "Lahore"],
+    ["Jalandhar Seeds", "national", "Seed", "0300-5556677", "Okara"],
+    ["Agri Friend International", "national", "Micronutrient", "0300-6667788", "Faisalabad"]
+  ].map(c => ({id:dUid("cmp"), ts:t, name:c[0], type:c[1], category:c[2], phone:c[3], address:c[4], demo:true}));
+
+  // ---- Extra warehouse (Shop + Godown seed mein pehle se hain) ----
+  const kotlaWh = {id:dUid("wh"), name:"Kotla Godown", type:"godown", address:"Mouza Kotla, Layyah", active:true, ts:t, demo:true};
+  const whId = (w) => w === "godown" ? "wh-godown" : (w === "kotla" ? kotlaWh.id : "wh-shop");
+
+  // ---- Suppliers (7) — manufacturer/purchase naam INHI se milne chahiye
+  // (warna syncSuppliers() bina demo flag ke phantom supplier bana dega). ----
+  const supDef = [
+    ["Sona Fertilizers", "0300-1112233", "Main Bazaar, Layyah", "Layyah", 0, "owed", ""],
+    ["FFC", "0300-2223344", "FFC Depot, Layyah", "Layyah", 0, "owed", ""],
+    ["Engro Fertilizers", "0300-3334455", "Multan Road", "Multan", 0, "owed", ""],
+    ["Agronic Pakistan", "0300-4445566", "Lahore", "Lahore", 0, "owed", ""],
+    ["Jalandhar Seeds", "0300-5556677", "Okara", "Okara", 0, "owed", ""],
+    ["Agri Friend International", "0300-6667788", "Faisalabad", "Faisalabad", 5000, "advance", "Advance diya hua hai — maal aana baqi hai"],
+    ["Ch. Muhammad Din (Khal)", "0300-7778899", "Grain Market, Layyah", "Layyah", 0, "owed", "Khal ka supplier"]
   ];
-  const cuss = [
-    {id:uid("cus"), ts:t, name:"Demo Customer Ali", phone:"0300-0000011", village:"Demo Village 1", address:"", cnic:"", guarantor:"", accType:"regular", ledgerType:"regular", creditLimit:0, promiseDate:"", markupRate:0, opening:0, openingDir:"owed", notes:"Demo customer", seasonCloses:[], demo:true},
-    {id:uid("cus"), ts:t, name:"Demo Customer Bilal", phone:"0300-0000012", village:"Demo Village 1", address:"", cnic:"", guarantor:"", accType:"credit", ledgerType:"season", creditLimit:50000, promiseDate:"", markupRate:0, opening:0, openingDir:"owed", notes:"Demo customer", seasonCloses:[], demo:true},
-    {id:uid("cus"), ts:t, name:"Demo Customer Chacha", phone:"0300-0000013", village:"Demo Village 2", address:"", cnic:"", guarantor:"", accType:"regular", ledgerType:"regular", creditLimit:0, promiseDate:"", markupRate:0, opening:0, openingDir:"owed", notes:"Demo customer", seasonCloses:[], demo:true}
+  const sups = supDef.map(sd => ({id:dUid("sup"), ts:t, name:sd[0], phone:sd[1], address:sd[2], cnic:"", village:sd[3], guarantor:"", opening:sd[4], openingDir:sd[5], notes:sd[6], demo:true}));
+
+  // ---- Products (20) ----
+  // [name, sku, category, supplierIdx, unit, cost, price, alertQty, priority, batches]
+  // batch: [qty, cost, dateAgo, expiryDays(null=koi expiry nahi, negative=expired), batchNo, warehouse, ref, origQty]
+  const prodDef = [
+    ["Sona Urea", "UREA-SONA-50", "Fertilizer", 0, "bag", 4200, 4500, 5, "high", [[12, 4200, 30, null, "SU-2411", "shop"], [10, 4150, 8, null, "SU-2411", "shop", "transfer from Godown"], [20, 4150, 45, null, "SU-2409", "godown", null, 30]]],
+    ["Sona DAP", "DAP-SONA-50", "Fertilizer", 0, "bag", 11500, 12000, 3, "high", [[18, 11500, 18, null, "DAP-2412", "shop"]]],
+    ["Engro NP", "NP-ENG-50", "Fertilizer", 2, "bag", 7200, 7600, 3, "medium", [[12, 7200, 15, null, "NP-2408", "shop"]]],
+    ["Engro SOP", "SOP-ENG-25", "Fertilizer", 2, "bag", 6800, 7200, 3, "medium", [[8, 6800, 15, null, "SOP-2408", "shop"]]],
+    ["FFC Urea", "UREA-FFC-50", "Fertilizer", 1, "bag", 4150, 4450, 5, "high", [[15, 4150, 5, null, "FU-2501", "shop"], [10, 4150, 5, null, "FU-2501", "godown"]]],
+    ["Losan Seed", "SEED-LOSAN-KG", "Seed", 4, "kg", 1350, 1500, 10, "high", [[60, 1350, 12, 300, "LS-2510", "shop", null, 80], [20, 1350, 3, 300, "LS-2510", "kotla", "transfer from Shop"]]],
+    ["Kapas Seed BT", "SEED-KAPAS-KG", "Seed", 4, "kg", 2800, 3200, 5, "high", [[40, 2800, 12, 240, "KP-2510", "shop"]]],
+    ["Gandum Seed Akbar 19", "SEED-GANDUM-A19", "Seed", 4, "bag", 7400, 7900, 2, "medium", [[15, 7400, 28, 200, "GA-2409", "shop"]]],
+    ["Canola Seed", "SEED-CANOLA-KG", "Seed", 4, "kg", 950, 1100, 10, "medium", [[60, 950, 28, 280, "CN-2409", "shop"]]],
+    ["Makai Seed", "SEED-MAKAI-BAG", "Seed", 4, "bag", 9800, 10500, 2, "medium", [[6, 9800, 20, 180, "MK-2411", "shop"]]],
+    ["Lambda Cyhalothrin 1L", "PES-LAMBDA-1L", "Pesticide", 3, "bottle", 1450, 1800, 5, "high", [[30, 1450, 8, 20, "LM-2501", "shop"]]],
+    ["Bifenthrin 10EC 1L", "PES-BIFEN-1L", "Pesticide", 3, "bottle", 1650, 2100, 5, "medium", [[22, 1650, 8, 120, "BF-2501", "shop"]]],
+    ["Glyphosate 1L", "PES-GLYPHO-1L", "Pesticide", 3, "bottle", 950, 1250, 5, "medium", [[14, 950, 8, 12, "GL-2501", "shop"]]],
+    ["Pendimethalin 1L", "PES-PENDI-1L", "Pesticide", 3, "bottle", 2100, 2600, 10, "low", [[9, 2100, 35, 90, "PD-2410", "shop"]]],
+    ["Paraquat 1L", "PES-PARAQ-1L", "Pesticide", 3, "bottle", 1350, 1700, 5, "low", [[4, 1350, 35, 80, "PQ-2410", "shop"]]],
+    ["Imidacloprid 500ml", "PES-IMIDA-500", "Pesticide", 3, "bottle", 850, 1100, 5, "medium", [[18, 850, 35, 150, "IM-2410", "shop"]]],
+    ["Sulphur 80% 1kg", "MIC-SULPHUR-1KG", "Micronutrient", 5, "packet", 650, 850, 5, "low", [[3, 650, 22, -5, "SF-2411", "shop"]]],
+    ["Zinc Sulphate 5kg", "MIC-ZINC-5KG", "Micronutrient", 5, "bag", 1800, 2200, 3, "medium", [[11, 1800, 22, 60, "ZN-2411", "shop"]]],
+    ["Khal Binola", "FEED-KHALB-KG", "Animal Feed", 6, "kg", 95, 120, 20, "medium", [[240, 95, 55, null, "KB-2408", "godown"]]],
+    ["Khal Sarson", "FEED-KHALS-KG", "Animal Feed", 6, "kg", 110, 110, 10, "low", [[60, 110, 55, null, "KS-2408", "godown"]]]
   ];
-  const sups = [
-    {id:uid("sup"), ts:t, name:"Demo Supplier One", phone:"0300-0000001", address:"Demo Market", cnic:"", village:"Demo Village", guarantor:"", opening:0, openingDir:"owed", notes:"Demo supplier", demo:true},
-    {id:uid("sup"), ts:t, name:"Demo Supplier Two", phone:"0300-0000002", address:"Demo Market", cnic:"", village:"Demo Village", guarantor:"", opening:0, openingDir:"owed", notes:"Demo supplier", demo:true}
+  const mkBatch = (b) => ({id:dUid("bt"), qty:b[0], origQty:(b[7] !== undefined ? b[7] : b[0]), cost:b[1], date:D(b[2]), ref:b[6] || "opening balance", expiry:(b[3] === null || b[3] === undefined) ? "" : D(-b[3]), batchNo:b[4] || "", mfg:D(b[2] + 30), warehouseId:whId(b[5])});
+  const prods = prodDef.map(pd => {
+    const batches = pd[9].map(mkBatch);
+    const stock = batches.reduce((a, b) => a + Number(b.qty), 0);
+    return {id:dUid("prd"), ts:t, name:pd[0], sku:pd[1], barcode:"", category:pd[2], manufacturer:sups[pd[3]].name, companyId:(pd[3] < 6 ? cmps[pd[3]].id : ""), unit:pd[4], cost:pd[5], price:pd[6], stock:stock, batches:batches, alertQty:pd[7], priority:pd[8], batchNo:batches[0].batchNo, mfg:"", exp:batches[0].expiry, notes:"", active:true, demo:true};
+  });
+
+  // ---- Customers (12) ----
+  // [name, phone, village, cnic, guarantor, accType, ledgerType, creditLimit, promiseOffset(aaj se din; null=koi waada nahi), markupRate, opening, openingDir, notes, seasonCloses]
+  const cusDef = [
+    ["Muhammad Ahmed", "0301-2345678", "Chak 173 TDA", "32102-1234567-1", "Ghulam Hussain", "credit", "regular", 100000, -5, 0, 0, "owed", ""],
+    ["Ghulam Hussain", "0302-3456789", "Chak 174 TDA", "", "", "credit", "season", 150000, 10, 0, 0, "owed", ""],
+    ["Allah Dita", "0303-4567890", "Chak 173 TDA", "", "", "regular", "regular", 0, null, 0, 0, "owed", ""],
+    ["Muhammad Ramzan", "0304-5678901", "Basti Allah Bakhsh", "", "Muhammad Ahmed", "credit", "regular", 75000, 0, 0, 0, "owed", ""],
+    ["Abdul Sattar", "0305-6789012", "Chak 172 TDA", "32102-7654321-3", "", "credit", "season", 120000, 20, 0, 0, "owed", "", [{date:D(45), ts:T(45, 11, 0), balanceBefore:62000, settled:62000, note:"Rabi 2025-26 season close — poora hisab clear"}]],
+    ["Muhammad Ashraf", "0306-7890123", "Chak 180 TDA", "", "", "regular", "regular", 0, null, 0, 5000, "owed", "Purana khata — opening balance"],
+    ["Imran Khan", "0307-8901234", "Chak 173 TDA", "", "", "credit", "regular", 50000, 3, 0, 0, "owed", ""],
+    ["Muhammad Yousuf", "0308-9012345", "Mouza Kotla", "", "", "regular", "regular", 0, null, 0, 8000, "advance", "Advance jama hai — agli khareed mein adjust hoga"],
+    ["Rana Muhammad Asif", "0309-0123456", "Chak 174 TDA", "32102-9876543-5", "Abdul Sattar", "credit", "season", 200000, -12, 0, 0, "owed", "Bara zamindar — season khata"],
+    ["Muhammad Nawaz", "0310-1234567", "Chak 173 TDA", "", "", "regular", "regular", 0, null, 0, 0, "owed", ""],
+    ["Shahid Mehmood", "0311-2345678", "Basti Allah Bakhsh", "", "", "credit", "regular", 30000, 7, 0, 0, "owed", ""],
+    ["Muhammad Irfan", "0312-3456789", "Chak 180 TDA", "", "", "regular", "regular", 0, null, 0, 0, "owed", "Naya customer"]
   ];
-  const sales = [
-    {id:uid("sale"), no:"DEMO-0001", date:d, ts:t, customerId:cuss[0].id, customerName:cuss[0].name, walkin:false, walkinPhone:"",
-     items:[{pid:prods[0].id, name:prods[0].name, qty:2, unit:"bottle", rate:800, cost:500, amount:1600, batches:[]}],
-     subtotal:1600, discount:0, discPct:0, total:1600, paid:1600, due:0, cashPaid:1600, method:"cash", by:"admin", cashier:"Demo Cashier", demo:true},
-    {id:uid("sale"), no:"DEMO-0002", date:d, ts:t, customerId:cuss[1].id, customerName:cuss[1].name, walkin:false, walkinPhone:"",
-     items:[{pid:prods[1].id, name:prods[1].name, qty:5, unit:"kg", rate:180, cost:140, amount:900, batches:[]}],
-     subtotal:900, discount:0, discPct:0, total:900, paid:0, due:900, cashPaid:0, method:"credit", by:"admin", cashier:"Demo Cashier", demo:true},
-    {id:uid("sale"), no:"DEMO-0003", date:d, ts:t, customerId:null, customerName:"Walk-in", walkin:true, walkinPhone:"",
-     items:[{pid:prods[2].id, name:prods[2].name, qty:1, unit:"bag", rate:4200, cost:3800, amount:4200, batches:[]}],
-     subtotal:4200, discount:0, discPct:0, total:4200, paid:4200, due:0, cashPaid:4200, method:"cash", by:"admin", cashier:"Demo Cashier", demo:true}
+  const cuss = cusDef.map(cd => ({id:dUid("cus"), ts:t, name:cd[0], phone:cd[1], village:cd[2], address:"", cnic:cd[3], guarantor:cd[4], accType:cd[5], ledgerType:cd[6], creditLimit:cd[7], promiseDate:(cd[8] === null ? "" : D(-cd[8])), markupRate:cd[9], opening:cd[10], openingDir:cd[11], notes:cd[12], seasonCloses:(cd[13] || []), demo:true}));
+
+  // ---- Sales (24) — har din pichhle 7 din mein kam az kam 1 sale (7-day chart ke liye) ----
+  // [daysAgo, customerIdx(null=walk-in), [[prodIdx, qty, rateOverride?]], {paid, method, discount(Rs), discPct, cashier}]
+  const saleDef = [
+    [0, 0, [[0, 2], [10, 1]], {paid:10800, method:"cash", cashier:"Bilal Ahmed"}],
+    [0, 3, [[1, 1], [5, 5]], {paid:0, method:"credit", cashier:"Usman Ghani"}],
+    [0, null, [[12, 2]], {paid:2500, method:"cash", cashier:"Bilal Ahmed"}],
+    [1, 6, [[6, 3], [11, 1]], {paid:7000, method:"split", cashier:"Usman Ghani"}],
+    [1, 2, [[2, 2]], {paid:15200, method:"cash", cashier:"Usman Ghani"}],
+    [2, 1, [[7, 4], [3, 2]], {paid:20000, method:"split", discount:1000, cashier:"Bilal Ahmed"}],
+    [2, null, [[18, 40]], {paid:4800, method:"cash", cashier:"Usman Ghani"}],
+    [3, 8, [[0, 5], [1, 2], [10, 2]], {paid:0, method:"credit", discPct:5, cashier:"Bilal Ahmed"}],
+    [3, 10, [[8, 10], [17, 1]], {paid:13200, method:"bank", cashier:"Usman Ghani"}],
+    [4, 5, [[9, 2]], {paid:21000, method:"cash", cashier:"Bilal Ahmed"}],
+    [4, 4, [[5, 8], [15, 2]], {paid:5000, method:"split", cashier:"Usman Ghani"}],
+    [5, 9, [[4, 3], [16, 2]], {paid:15050, method:"cash", cashier:"Bilal Ahmed"}],
+    [5, 0, [[13, 2], [14, 1]], {paid:0, method:"credit", cashier:"Usman Ghani"}],
+    [6, 11, [[19, 20]], {paid:2200, method:"cash", cashier:"Bilal Ahmed"}],
+    [6, 7, [[0, 2]], {paid:9000, method:"cash", cashier:"Usman Ghani"}],
+    [9, 1, [[1, 1], [0, 3]], {paid:10000, method:"split", cashier:"Bilal Ahmed"}],
+    [12, 8, [[6, 5], [12, 3]], {paid:0, method:"credit", cashier:"Usman Ghani"}],
+    [15, 3, [[5, 10]], {paid:15000, method:"cash", cashier:"Bilal Ahmed"}],
+    [20, 0, [[3, 3], [2, 2]], {paid:36000, method:"bank", discount:800, cashier:"Usman Ghani"}],
+    [28, 4, [[7, 3]], {paid:23700, method:"cash", cashier:"Bilal Ahmed"}],
+    [35, 8, [[0, 4], [1, 1]], {paid:12000, method:"split", cashier:"Usman Ghani"}],
+    [42, 10, [[11, 2], [10, 1]], {paid:4000, method:"split", cashier:"Bilal Ahmed"}],
+    [50, 6, [[9, 1], [8, 5]], {paid:16000, method:"cash", cashier:"Usman Ghani"}],
+    [58, 1, [[0, 6]], {paid:27000, method:"cash", cashier:"Bilal Ahmed"}]
   ];
-  const purs = [
-    {id:uid("pur"), date:d, ts:t, supplier:sups[0].name, phone:sups[0].phone, invoiceRef:"DEMO-PO-1", driver:{name:"", phone:"", vehicle:""},
-     items:[{name:prods[0].name, qty:10, unit:"bottle", cost:500, amount:5000, batchNo:"", mfg:"", exp:"", recQty:0}],
-     goodsTotal:5000, freight:0, labour:0, otherCost:0, landed:0, total:5000, advance:0, balance:5000, status:"ordered", by:"admin", demo:true},
-    {id:uid("pur"), date:d, ts:t, supplier:sups[1].name, phone:sups[1].phone, invoiceRef:"DEMO-PO-2", driver:{name:"", phone:"", vehicle:""},
-     items:[{name:prods[2].name, qty:5, unit:"bag", cost:3800, amount:19000, batchNo:"", mfg:"", exp:"", recQty:0}],
-     goodsTotal:19000, freight:0, labour:0, otherCost:0, landed:0, total:19000, advance:5000, balance:14000, status:"ordered", by:"admin", demo:true}
+  let sSeq = 0;
+  const sales = saleDef.map(sd => {
+    const ds = D(sd[0]);
+    const its = sd[2].map(it => { const p = prods[it[0]]; const rate = (it[2] !== undefined ? it[2] : p.price); return {pid:p.id, name:p.name, qty:it[1], unit:p.unit, rate:rate, cost:p.cost, amount:Math.round(it[1] * rate), batches:[]}; });
+    const sub = its.reduce((a, x) => a + x.amount, 0);
+    const o = sd[3] || {};
+    const discPct = o.discPct || 0;
+    const disc = (o.discount || 0) + Math.round(sub * discPct / 100);
+    const total = Math.max(0, sub - disc);
+    const paid = Math.min(total, o.paid || 0);
+    const method = o.method || (paid >= total ? "cash" : "credit");
+    const c = (sd[1] === null || sd[1] === undefined) ? null : cuss[sd[1]];
+    sSeq++;
+    return {id:dUid("sale"), no:invNo(ds), date:ds, ts:T(sd[0], 9 + (sSeq % 9), (sSeq * 7) % 55), customerId:c ? c.id : null, customerName:c ? c.name : "Walk-in", walkin:!c, walkinPhone:"", items:its, subtotal:sub, discount:disc, discPct:discPct, total:total, paid:paid, due:total - paid, cashPaid:(method === "cash" || method === "split") ? paid : 0, method:method, by:"admin", cashier:o.cashier || "Bilal Ahmed", demo:true};
+  });
+
+  // ---- Purchases (12) — received / partial / ordered mix ----
+  // [daysAgo, supplierIdx, [[prodIdx, qty, recQty]], {freight, labour, other, advance, status, invoiceRef, driver}]
+  const purDef = [
+    [2, 0, [[0, 20, 20]], {freight:1500, advance:10000, status:"received", invoiceRef:"CH-4821", driver:{name:"Allah Ditta", phone:"0300-1122334", vehicle:"Mazda Truck LEA-4521"}}],
+    [5, 1, [[4, 25, 25]], {freight:2000, advance:0, status:"received", invoiceRef:"FFC-7712", driver:{name:"Muhammad Boota", phone:"0300-2233445", vehicle:"Truck GB-1188"}}],
+    [8, 3, [[10, 30, 30], [11, 20, 20], [12, 15, 15]], {freight:800, advance:5000, status:"received", invoiceRef:"AGR-9034"}],
+    [12, 4, [[5, 100, 100], [6, 40, 40]], {freight:3000, advance:20000, status:"received", invoiceRef:"JAL-2210", driver:{name:"Ghulam Abbas", phone:"0300-3344556", vehicle:"Mazda LXR-902"}}],
+    [15, 2, [[3, 10, 10], [2, 12, 6]], {freight:2500, advance:0, status:"partial", invoiceRef:"ENG-5519"}],
+    [18, 0, [[1, 15, 0]], {freight:2000, advance:0, status:"ordered", invoiceRef:"CH-4855"}],
+    [22, 5, [[17, 10, 10], [16, 20, 20]], {freight:500, advance:0, status:"received", invoiceRef:"AFI-3310"}],
+    [28, 4, [[7, 20, 20], [8, 60, 60]], {freight:3000, advance:10000, status:"received", invoiceRef:"JAL-2245", driver:{name:"Muhammad Boota", phone:"0300-2233445", vehicle:"Truck GB-1188"}}],
+    [35, 3, [[13, 10, 0], [14, 10, 0], [15, 20, 0]], {freight:600, advance:0, status:"ordered", invoiceRef:"AGR-9102"}],
+    [42, 0, [[0, 15, 15]], {freight:1200, advance:0, status:"received", invoiceRef:"CH-4890"}],
+    [48, 1, [[4, 10, 6]], {freight:1000, advance:0, status:"partial", invoiceRef:"FFC-7755"}],
+    [55, 6, [[18, 300, 300], [19, 100, 100]], {freight:800, advance:5000, status:"received", invoiceRef:"KD-1120"}]
   ];
-  const pays = [
-    {id:uid("pay"), no:"DEMO-RCPT-0001", date:d, ts:t, type:"in", kind:"customer", amount:500, method:"cash", status:"cleared",
-     accountId:cuss[0].id, accountName:cuss[0].name, category:"", expFor:"", ref:"", purpose:"Demo payment received", notes:"Demo payment", by:"admin", demo:true},
-    {id:uid("pay"), no:"DEMO-RCPT-0002", date:d, ts:t, type:"out", kind:"supplier", amount:1000, method:"cash", status:"cleared",
-     accountId:sups[0].id, accountName:sups[0].name, category:"", expFor:"", ref:"", purpose:"Demo supplier payment", notes:"Demo payment", by:"admin", demo:true}
+  const purs = purDef.map(pd => {
+    const ds = D(pd[0]);
+    const s = sups[pd[1]];
+    const o = pd[3] || {};
+    const its = pd[2].map(it => { const p = prods[it[0]]; return {name:p.name, qty:it[1], unit:p.unit, cost:p.cost, amount:Math.round(it[1] * p.cost), batchNo:(p.batches[0] ? p.batches[0].batchNo : ""), mfg:D(pd[0] + 60), exp:(p.batches[0] ? p.batches[0].expiry : ""), recQty:(it[2] === undefined ? it[1] : it[2])}; });
+    const gt = its.reduce((a, x) => a + x.amount, 0);
+    const landed = (o.freight || 0) + (o.labour || 0) + (o.other || 0);
+    const total = gt + landed;
+    const adv = Math.min(total, o.advance || 0);
+    return {id:dUid("pur"), date:ds, ts:T(pd[0], 11, 0), supplier:s.name, phone:s.phone, invoiceRef:o.invoiceRef || "", driver:o.driver || {name:"", phone:"", vehicle:""}, items:its, goodsTotal:gt, freight:o.freight || 0, labour:o.labour || 0, otherCost:o.other || 0, landed:landed, total:total, advance:adv, balance:total - adv, status:o.status || "received", by:"admin", demo:true};
+  });
+
+  // ---- Payments (35) ----
+  let pSeq = 0;
+  const mkPay = (daysAgo, type, kind, amount, o) => {
+    o = o || {};
+    const ds = D(daysAgo);
+    const acc = o.account || null;
+    pSeq++;
+    return {id:dUid("pay"), no:rcptNo(ds), date:ds, ts:T(daysAgo, 10 + (pSeq % 8), (pSeq * 11) % 55), type:type, kind:kind, amount:amount, method:o.method || "cash", status:o.status || "cleared", accountId:acc ? acc.id : "", accountName:acc ? acc.name : (o.accountName || ""), category:o.category || "", expFor:o.expFor || "", ref:o.ref || "", purpose:o.purpose || "", notes:o.notes || "", by:"admin", demo:true};
+  };
+  const pays = [];
+  // Customer wasooli (6)
+  [[2, 0, 3000, "cash", "Udhaar ki qist", ""], [1, 1, 15000, "bank", "Udhaar adaigi (bank transfer)", "TRF-88210"], [4, 3, 4500, "cash", "Udhaar ki qist", ""], [6, 8, 20000, "cash", "Udhaar adaigi", ""], [10, 4, 9200, "cash", "Poora khata clear", ""], [3, 6, 4700, "cash", "Poora khata clear", ""]].forEach(r => pays.push(mkPay(r[0], "in", "customer", r[2], {account:cuss[r[1]], method:r[3], purpose:r[4], ref:r[5]})));
+  // Supplier adaigi (14 — zyada tar bank, taake Cash in Hand positive rahe)
+  [[4, 0, 100000, "bank", "Sona Fertilizers ko adaigi", "TRF-88101"], [10, 0, 80000, "bank", "Sona Fertilizers ko adaigi", "TRF-88154"], [25, 0, 50000, "bank", "Sona Fertilizers ko adaigi", ""], [7, 1, 105750, "bank", "FFC ko poori adaigi", ""], [38, 1, 20000, "bank", "FFC ko adaigi", ""], [40, 1, 22500, "cash", "FFC ko naqad adaigi", ""], [8, 2, 50000, "bank", "Engro ko adaigi", ""], [30, 2, 50000, "bank", "Engro ko adaigi", ""], [6, 3, 30000, "bank", "Agronic ko adaigi", ""], [9, 4, 100000, "bank", "Jalandhar Seeds ko adaigi", ""], [20, 4, 78000, "bank", "Jalandhar Seeds ko adaigi", ""], [30, 4, 100000, "bank", "Jalandhar Seeds ko adaigi", ""], [23, 5, 31500, "bank", "Agri Friend ko poori adaigi", ""], [50, 6, 15000, "cash", "Muhammad Din ko naqad adaigi", ""]].forEach(r => pays.push(mkPay(r[0], "out", "supplier", r[2], {account:sups[r[1]], method:r[3], purpose:r[4], ref:r[5]})));
+  // Supplier se wapsi (1)
+  pays.push(mkPay(5, "in", "supplier", 2000, {account:sups[5], method:"cash", purpose:"Advance wapsi — Agri Friend"}));
+  // Shop kharcha (5) + Home kharcha (3) — aaj ke din donon taraf 1-1 (dashboard "Aaj ka Kharcha" ke liye)
+  [[0, "Electricity", 3500, "Bijli ka bill"], [2, "Transport", 2200, "Maal ki transport — Layyah se"], [5, "Mazdoori", 1500, "Bori utarne ki mazdoori"], [12, "Repair", 4500, "Tarazu ki repair"], [20, "Stationery", 800, "Bill book + stationery"]].forEach(r => pays.push(mkPay(r[0], "out", "customer", r[2], {category:r[1], expFor:"Shop", purpose:r[3]})));
+  [[0, "Groceries", 2800, "Ghar ka rashan"], [3, "Medicine", 1200, "Dawai"], [15, "Fee", 5000, "Bachon ki school fee"]].forEach(r => pays.push(mkPay(r[0], "out", "customer", r[2], {category:r[1], expFor:"Home", purpose:r[3]})));
+  // Dasti Advance — out + hissa wapsi (ye kharcha NAHI hai)
+  pays.push(mkPay(7, "out", "customer", 10000, {category:"Dasti Advance", accountName:"Bilal Ahmed (Staff)", purpose:"Bilal Ahmed ko dasti advance"}));
+  pays.push(mkPay(1, "in", "customer", 4000, {category:"Dasti Advance", accountName:"Bilal Ahmed (Staff)", purpose:"Bilal Ahmed se dasti wapsi"}));
+  // Cheque wali payments (3) — chequeId neeche lagti hai
+  const chqPay1 = mkPay(2, "in", "customer", 30000, {account:cuss[8], method:"cheque", status:"pending", ref:"Cheque 88410237 (HBL)", purpose:"Cheque received (pending clear)"});
+  const chqPay2 = mkPay(10, "in", "customer", 18500, {account:cuss[1], method:"cheque", status:"cleared", ref:"Cheque 77120845 (UBL)", purpose:"Cheque received (pending clear)"});
+  const chqPay3 = mkPay(1, "out", "supplier", 40000, {account:sups[3], method:"cheque", status:"pending", ref:"Cheque 55219034 (MCB)", purpose:"Cheque issued (pending clear)"});
+  pays.push(chqPay1, chqPay2, chqPay3);
+  // Hold advance (1) — hold neeche banta hai
+  const holdAdvPay = mkPay(1, "in", "customer", 5000, {account:cuss[3], method:"cash", purpose:"Hold advance", notes:"Hold booking advance"});
+  pays.push(holdAdvPay);
+
+  // ---- Cheques (4) — pending / cleared / bounced ----
+  const chqs = [
+    {id:dUid("chq"), partyId:cuss[8].id, partyName:cuss[8].name, partyType:"customer", direction:"in", bank:"HBL", chequeNo:"88410237", amount:30000, issueDate:D(2), dueDate:D(-5), status:"pending", linkedPaymentId:chqPay1.id, note:"", ts:T(2, 10, 0), demo:true},
+    {id:dUid("chq"), partyId:sups[3].id, partyName:sups[3].name, partyType:"supplier", direction:"out", bank:"MCB", chequeNo:"55219034", amount:40000, issueDate:D(1), dueDate:D(-12), status:"pending", linkedPaymentId:chqPay3.id, note:"", ts:T(1, 10, 0), demo:true},
+    {id:dUid("chq"), partyId:cuss[1].id, partyName:cuss[1].name, partyType:"customer", direction:"in", bank:"UBL", chequeNo:"77120845", amount:18500, issueDate:D(10), dueDate:D(3), status:"cleared", linkedPaymentId:chqPay2.id, note:"", clearedAt:T(3, 14, 0), ts:T(10, 10, 0), demo:true},
+    {id:dUid("chq"), partyId:cuss[0].id, partyName:cuss[0].name, partyType:"customer", direction:"in", bank:"HBL", chequeNo:"88410912", amount:25000, issueDate:D(15), dueDate:D(8), status:"bounced", linkedPaymentId:null, note:"Cheque bounce ho gaya — bank ne wapas kar diya", ts:T(15, 10, 0), demo:true}
   ];
+  chqPay1.chequeId = chqs[0].id; chqPay3.chequeId = chqs[1].id; chqPay2.chequeId = chqs[2].id;
+
+  // ---- Journals (4) — khata transfer, cash adjustment, advance wapsi ----
+  const jrns = [
+    {id:dUid("jrn"), date:D(18), ts:T(18, 12, 0), fromAccountId:cuss[8].id, toAccountId:cuss[0].id, amount:5000, note:"Khata transfer — Rana Asif se Muhammad Ahmed", demo:true},
+    {id:dUid("jrn"), date:D(11), ts:T(11, 12, 0), fromAccountId:cuss[1].id, toAccountId:"CASH", amount:3000, note:"Cash adjustment — Ghulam Hussain", demo:true},
+    {id:dUid("jrn"), date:D(15), ts:T(15, 12, 0), fromAccountId:sups[3].id, toAccountId:"CASH", amount:5000, note:"Advance wapsi — Agronic Pakistan", demo:true},
+    {id:dUid("jrn"), date:D(25), ts:T(25, 12, 0), fromAccountId:"CASH", toAccountId:cuss[0].id, amount:1500, note:"Udhar adjustment — purana hisab (Ahmed)", demo:true}
+  ];
+
+  // ---- Stock transfers (2) — batch state transfer se consistent hai
+  // (Urea Godown batch origQty 30 → qty 20; Losan Shop batch origQty 80 → qty 60). ----
+  const trfs = [
+    {id:dUid("trf"), date:D(8), ts:T(8, 9, 0), productId:prods[0].id, productName:prods[0].name, batchId:prods[0].batches[2].id, batchNo:"SU-2409", fromWarehouseId:"wh-godown", toWarehouseId:"wh-shop", qty:10, unit:"bag", cost:4150, note:"Dukaan mein stock khatam ho raha tha", by:"admin", demo:true},
+    {id:dUid("trf"), date:D(3), ts:T(3, 9, 0), productId:prods[5].id, productName:prods[5].name, batchId:prods[5].batches[0].id, batchNo:"LS-2510", fromWarehouseId:"wh-shop", toWarehouseId:kotlaWh.id, qty:20, unit:"kg", cost:1350, note:"Zyada stock Kotla godown shift kiya", by:"admin", demo:true}
+  ];
+
+  // ---- Holds (3) — 2 active + 1 picked (history) ----
+  const holds = [
+    {id:dUid("hold"), date:D(1), ts:T(1, 15, 0), customerId:cuss[3].id, customerName:cuss[3].name, walkinPhone:"", items:[{pid:prods[1].id, name:prods[1].name, qty:2, unit:"bag", rate:12000, amount:24000}, {pid:prods[0].id, name:prods[0].name, qty:3, unit:"bag", rate:4500, amount:13500}], subtotal:37500, discount:0, total:37500, advance:5000, status:"active", notes:"Gandum ki fasal ke liye booking", advancePayId:holdAdvPay.id, by:"admin", stockDeducted:true, demo:true},
+    {id:dUid("hold"), date:D(0), ts:T(0, 16, 0), customerId:null, customerName:"Walk-in", walkinPhone:"0300-9998877", items:[{pid:prods[6].id, name:prods[6].name, qty:5, unit:"kg", rate:3200, amount:16000}], subtotal:16000, discount:0, total:16000, advance:0, status:"active", notes:"", advancePayId:null, by:"admin", stockDeducted:true, demo:true},
+    {id:dUid("hold"), date:D(12), ts:T(12, 14, 0), customerId:cuss[2].id, customerName:cuss[2].name, walkinPhone:"", items:[{pid:prods[5].id, name:prods[5].name, qty:10, unit:"kg", rate:1500, amount:15000}], subtotal:15000, discount:0, total:15000, advance:0, status:"picked", notes:"", advancePayId:null, by:"admin", stockDeducted:true, demo:true}
+  ];
+
+  // ---- Temp ledger (6) — chhote/aarzi hisab ----
+  const tmps = [
+    {id:dUid("tmp"), date:D(0), ts:T(0, 9, 0), type:"out", amount:1200, desc:"Chai + nashta (mehmaan)", by:"admin", demo:true},
+    {id:dUid("tmp"), date:D(1), ts:T(1, 9, 0), type:"out", amount:3000, desc:"Bilal ko staff advance", by:"admin", demo:true},
+    {id:dUid("tmp"), date:D(2), ts:T(2, 9, 0), type:"in", amount:5000, desc:"Chhoti udhaar wapsi — Imran Khan", by:"admin", demo:true},
+    {id:dUid("tmp"), date:D(4), ts:T(4, 9, 0), type:"out", amount:800, desc:"Dukaan ki safai ka saman", by:"admin", demo:true},
+    {id:dUid("tmp"), date:D(7), ts:T(7, 9, 0), type:"in", amount:2500, desc:"Khal ki chhoti sale — naqad", by:"admin", demo:true},
+    {id:dUid("tmp"), date:D(10), ts:T(10, 9, 0), type:"out", amount:1500, desc:"Bijli mistri ko diya", by:"admin", demo:true}
+  ];
+
+  // ---- Parked sales (2) — adhoore bill ----
+  const parked = [
+    {id:dUid("park"), ts:T(0, 13, 30), date:D(0), customerId:cuss[6].id, customerName:cuss[6].name, walkin:false, walkinName:"", walkinPhone:"", cashier:"Bilal Ahmed", items:[{pid:prods[0].id, name:prods[0].name, unit:"bag", qty:2, rate:4500}, {pid:prods[10].id, name:prods[10].name, unit:"bottle", qty:1, rate:1800}], discount:0, discMode:"rs", method:"cash", tendered:0, cashPart:0, demo:true},
+    {id:dUid("park"), ts:T(0, 11, 15), date:D(0), customerId:null, customerName:"", walkin:true, walkinName:"", walkinPhone:"0300-1231234", cashier:"Usman Ghani", items:[{pid:prods[5].id, name:prods[5].name, unit:"kg", qty:3, rate:1500}], discount:200, discMode:"rs", method:"cash", tendered:0, cashPart:0, demo:true}
+  ];
+
+  // ---- Demo staff users (2) — Staff role, password demo1234 ----
+  const du1 = (typeof usr_createUser === "function") ? usr_createUser({username:"demo.cashier", name:"Bilal Ahmed", password:"demo1234", role:"staff"}) : {ok:false};
+  const du2 = (typeof usr_createUser === "function") ? usr_createUser({username:"demo.helper", name:"Usman Ghani", password:"demo1234", role:"staff"}) : {ok:false};
+  if(du1.ok && du1.user) du1.user.demo = true;
+  if(du2.ok && du2.user) du2.user.demo = true;
+  const logins = [];
+  if(du1.ok && du1.user){
+    logins.push({id:dUid("lh"), userId:du1.user.id, username:"demo.cashier", name:"Bilal Ahmed", loginAt:T(1, 9, 5), logoutAt:T(1, 18, 30), ts:T(1, 18, 30), demo:true});
+    logins.push({id:dUid("lh"), userId:du1.user.id, username:"demo.cashier", name:"Bilal Ahmed", loginAt:T(0, 8, 55), logoutAt:null, ts:T(0, 8, 55), demo:true});
+  }
+  if(du2.ok && du2.user){
+    logins.push({id:dUid("lh"), userId:du2.user.id, username:"demo.helper", name:"Usman Ghani", loginAt:T(2, 9, 10), logoutAt:T(2, 17, 45), ts:T(2, 17, 45), demo:true});
+    logins.push({id:dUid("lh"), userId:du2.user.id, username:"demo.helper", name:"Usman Ghani", loginAt:T(1, 9, 0), logoutAt:T(1, 18, 0), ts:T(1, 18, 0), demo:true});
+  }
+
+  // ---- Sab DB mein daalein ----
+  cmps.forEach(c => DB.companies.unshift(c));
+  DB.warehouses.push(kotlaWh);
   prods.forEach(p => DB.products.unshift(p));
   cuss.forEach(c => DB.customers.unshift(c));
   sups.forEach(s => DB.suppliers.unshift(s));
   sales.forEach(s => DB.sales.unshift(s));
   purs.forEach(o => DB.purchases.unshift(o));
   pays.forEach(p => DB.payments.unshift(p));
-  log("Demo data loaded", "5 products, 3 customers, 2 suppliers, 3 sales, 2 purchases, 2 payments");
+  chqs.forEach(c => DB.cheques.unshift(c));
+  jrns.forEach(j => DB.journals.unshift(j));
+  trfs.forEach(tr => DB.stockTransfers.unshift(tr));
+  holds.forEach(h => DB.holds.unshift(h));
+  tmps.forEach(e => DB.tempLedger.unshift(e));
+  parked.forEach(p => DB.parked.unshift(p));
+  logins.forEach(h => DB.loginHistory.unshift(h));
+  const dc = ux_demoCount();
+  const summary = dc.total + " records (products " + dc.products + ", customers " + dc.customers + ", suppliers " + dc.suppliers + ", sales " + dc.sales + ", purchases " + dc.purchases + ", payments " + dc.payments + ", cheques " + dc.cheques + ", journals " + dc.journals + ", holds " + dc.holds + ", temp " + dc.tempLedger + ", parked " + dc.parked + ", users " + dc.users + ")";
+  log("Demo data loaded", summary);
   saveDB(); render();
-  toast("Demo data load ho gaya (5 products, 3 customers, 2 suppliers, 3 sales, 2 purchases, 2 payments).", "ok");
+  toast("Demo data load ho gaya (" + summary + ").", "ok");
   return true;
 }
 function ux_wipeDemoData(){
@@ -533,7 +767,7 @@ function ux_wipeDemoData(){
   if(!ux_demoExists()){ toast("Koi demo data nahi hai.", ""); return false; }
   if(!confirm("Saara DEMO data delete ho jayega (demo wali entries). Asli data ko kuch nahi hoga. Continue?")) return false;
   let n = 0;
-  ["products", "customers", "suppliers", "sales", "purchases", "payments"].forEach(k => {
+  ux_DEMO_KEYS.forEach(k => {
     DB[k] = (DB[k] || []).filter(r => { if(r && r.demo){ recordDelete(r.id); n++; return false; } return true; });
   });
   log("Demo data wiped", n + " records");
@@ -545,10 +779,13 @@ function ux_wipeDemoData(){
 function ux_demoSettingsHtml(){
   if(!isAdmin()) return "";
   const c = ux_demoCount();
+  const parts = [];
+  ux_DEMO_KEYS.forEach(k => { if(c[k]) parts.push(k + " " + c[k]); });
   return '<div class="card"><h3>\uD83E\uDDEA Demo Data</h3>'
-    + '<p class="small mb">Naye user / training ke liye chhota sa fake dataset: 5 products, 3 customers, 2 suppliers, 3 sales, 2 purchases, 2 payments. Sab entries "Demo ..." naam se hoti hain.</p>'
+    + '<p class="small mb">Poori shop jaisa realistic demo dataset: 20 products, 12 customers, 7 suppliers, 24 sales, 12 purchases, 35 payments, cheques, journals, holds, temp ledger, warehouse transfers, parked sales aur 2 staff users — har function check karne ke liye. Sab entries demo:true marked hoti hain.</p>'
     + (c.total
-      ? '<p class="mb">Demo data maujood hai: <b>' + c.total + ' records</b> (products ' + c.products + ', customers ' + c.customers + ', suppliers ' + c.suppliers + ', sales ' + c.sales + ', purchases ' + c.purchases + ', payments ' + c.payments + ').</p>'
+      ? '<p class="mb">Demo data maujood hai: <b>' + c.total + ' records</b> (' + parts.join(", ") + ').</p>'
+        + '<p class="small mb">Demo staff login: <b>demo.cashier / demo1234</b> aur <b>demo.helper / demo1234</b> (Staff role — staff wali permissions check karne ke liye).</p>'
       : '<p class="mb">Abhi koi demo data nahi hai.</p>')
     + '<div class="grid2"><button class="btn btn-blue" onclick="ux_loadDemoData()" ' + (c.total ? "disabled" : "") + '>Demo Data Load Karein</button>'
     + '<button class="btn btn-red" onclick="ux_wipeDemoData()" ' + (c.total ? "" : "disabled") + '>Demo Data Delete Karein</button></div></div>';

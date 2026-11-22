@@ -54,9 +54,11 @@ const monthStart = today.slice(0, 8) + '01';
     ok('ux module loaded (ux_loadDemoData exists)', typeof window.ux_loadDemoData === 'function');
     ok('ux module loaded (ux_applyTheme exists)', typeof window.ux_applyTheme === 'function');
 
-    // log in as admin
-    doc.getElementById('login-name').value = 'Shop Owner';
-    doc.getElementById('login-pin').value = '1234';
+    // log in as admin (WS3 username+password login — the PIN-era
+    // login-name/login-pin fields no longer exist in pos-base.html)
+    window.eval(`Users.createFirstAdmin('1234')`);
+    doc.getElementById('login-user').value = 'admin';
+    doc.getElementById('login-pass').value = '1234';
     window.doLogin();
     await wait(400);
     ok('admin login sets session', W('session && session.role') === 'admin');
@@ -195,36 +197,39 @@ const monthStart = today.slice(0, 8) + '01';
     window.eval(`DB.settings.driveFolderPath = ''; DB.settings.lastDriveAt = null;`);
 
     // ==== 5. Demo dataset (last — it mutates counts) ====
-    const before = { p: DBget().products.length, c: DBget().customers.length, s: DBget().suppliers.length,
-                     sa: DBget().sales.length, pu: DBget().purchases.length, pa: DBget().payments.length };
+    // Full 144-record realistic dataset (22 Nov 2026 rebuild): counts below
+    // are the demo contract — update them together with ux_loadDemoData.
+    const demoKeys = ['products', 'customers', 'suppliers', 'companies', 'warehouses', 'sales', 'purchases', 'payments', 'cheques', 'journals', 'stockTransfers', 'holds', 'tempLedger', 'parked', 'users', 'loginHistory'];
+    const before = {};
+    demoKeys.forEach(k => { before[k] = DBget()[k].length; });
+    const demoExpect = {products:20, customers:12, suppliers:7, companies:6, warehouses:1, sales:24, purchases:12, payments:35, cheques:4, journals:4, stockTransfers:2, holds:3, tempLedger:6, parked:2, users:2, loginHistory:4};
     ok('demo load succeeds', window.ux_loadDemoData() === true);
-    ok('demo load creates 5 products', DBget().products.length === before.p + 5, 'got ' + DBget().products.length);
-    ok('demo load creates 3 customers', DBget().customers.length === before.c + 3);
-    ok('demo load creates 2 suppliers', DBget().suppliers.length === before.s + 2);
-    ok('demo load creates 3 sales', DBget().sales.length === before.sa + 3);
-    ok('demo load creates 2 purchases', DBget().purchases.length === before.pu + 2);
-    ok('demo load creates 2 payments', DBget().payments.length === before.pa + 2);
+    demoKeys.forEach(k => ok('demo load creates ' + demoExpect[k] + ' ' + k, DBget()[k].length === before[k] + demoExpect[k], 'got ' + DBget()[k].length + ' (before ' + before[k] + ')'));
     const dc = window.ux_demoCount();
-    ok('demo counts are 5/3/2/3/2/2', dc.products === 5 && dc.customers === 3 && dc.suppliers === 2 &&
-      dc.sales === 3 && dc.purchases === 2 && dc.payments === 2 && dc.total === 17, JSON.stringify(dc));
-    ok('all demo records marked demo:true',
-      ['products', 'customers', 'suppliers', 'sales', 'purchases', 'payments'].every(k =>
-        DBget()[k].filter(r => r && (r.name || r.supplier || r.customerName || '') && String(r.name || r.supplier || r.customerName).indexOf('Demo ') === 0).every(r => r.demo === true)));
+    ok('demo counts total 144', dc.total === 144, JSON.stringify(dc));
+    ok('demo counts match per collection', demoKeys.every(k => dc[k] === demoExpect[k]), JSON.stringify(dc));
+    ok('every added record is demo-marked',
+      demoKeys.every(k => DBget()[k].length - before[k] === dc[k]));
     ok('demo sale references a demo product', (() => {
       const s = DBget().sales.find(x => x && x.demo);
       return s && s.items.length && DBget().products.some(p => p.id === s.items[0].pid && p.demo);
     })());
+    ok('demo cheque states cover pending/cleared/bounced', (() => {
+      const st = DBget().cheques.filter(c => c && c.demo).map(c => c.status);
+      return st.indexOf('pending') >= 0 && st.indexOf('cleared') >= 0 && st.indexOf('bounced') >= 0;
+    })());
+    ok('demo dashboard figures are non-zero', window.cashInHand() > 0 && window.totalUdhaar() > 0 && window.totalSupplierDue() > 0,
+      'cash=' + window.cashInHand() + ' udhaar=' + window.totalUdhaar() + ' supDue=' + window.totalSupplierDue());
     ok('double demo load is refused', window.ux_loadDemoData() === false);
-    ok('double demo load creates no duplicates', window.ux_demoCount().total === 17);
+    ok('double demo load creates no duplicates', window.ux_demoCount().total === 144);
     ok('demo settings html shows counts + wipe button',
-      window.ux_demoSettingsHtml().indexOf('17 records') >= 0 && window.ux_demoSettingsHtml().indexOf('ux_wipeDemoData') >= 0);
+      window.ux_demoSettingsHtml().indexOf('144 records') >= 0 && window.ux_demoSettingsHtml().indexOf('ux_wipeDemoData') >= 0);
     const demoProdId = DBget().products.find(p => p && p.demo).id;
     window.confirm = () => true; // jsdom has no confirm dialog
     ok('demo wipe succeeds', window.ux_wipeDemoData() === true);
     ok('demo wipe removes all demo records', window.ux_demoCount().total === 0);
     ok('demo wipe leaves fixtures untouched',
-      DBget().products.length === before.p && DBget().customers.length === before.c &&
-      DBget().sales.length === before.sa && DBget().products.some(p => p.id === 'prd-pest'));
+      demoKeys.every(k => DBget()[k].length === before[k]) && DBget().products.some(p => p.id === 'prd-pest'));
     ok('demo wipe writes tombstones', DBget().deleted.some(d => d.id === demoProdId));
     ok('demo wipe with no demo data returns false', window.ux_wipeDemoData() === false);
 

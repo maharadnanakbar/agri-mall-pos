@@ -43,7 +43,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     // ---- integration helpers: fresh DB + admin login per module section ----
     // Phase 4 license: every reset seeds an ACTIVE lifetime licence — the suite
     // tests a licensed shop; unlicensed/expired behaviour is covered in the LIC section.
-    const resetDB = () => { window.eval('DB = seedDB(); DB.settings.setupDone = true; DB.settings.shopName = "Test Shop"; DB.settings.license = {key:"ASPOS-TEST-SHOP-ABCD-LZZB",type:"lifetime",activatedAt:Date.now(),expiresAt:null,status:"active",lastCheck:Date.now()}; session = null; saveDB();'); };
+    const resetDB = () => { window.eval('DB = seedDB(); DB.settings.setupDone = true; DB.settings.shopName = "Test Shop"; DB.settings.license = {key:"AMPOS-TEST-SHOP-ABCD-LZZB",type:"lifetime",activatedAt:Date.now(),expiresAt:null,status:"active",lastCheck:Date.now()}; session = null; saveDB();'); };
     const loginAdmin = async () => {
       window.eval(`Users.createFirstAdmin('1234')`);
       doc.getElementById('login-user').value = 'admin';
@@ -58,7 +58,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
 
     // Phase 4 license: the suite tests a LICENSED shop — seed an active lifetime
     // licence, hide the activation screen the boot showed, and run the normal boot.
-    window.eval(`DB.settings.license = {key:'ASPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()}; saveDB();`);
+    window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()}; saveDB();`);
     doc.getElementById('license-screen').classList.add('hidden');
     window.bootAfterLicense();
     ok('licensed shop boots past activation screen', doc.getElementById('license-screen').classList.contains('hidden') && doc.getElementById('setup-screen') && !doc.getElementById('setup-screen').classList.contains('hidden'));
@@ -198,7 +198,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.2: dynamic statusbar version
-    ok('statusbar shows v1.1.0-desktop', html.indexOf('v1.1.0-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.2.0-desktop', html.indexOf('v1.2.0-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -1770,36 +1770,39 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     window.eval(`DB.settings.driveFolderPath = ''; DB.settings.lastDriveAt = null;`);
 
     // ==== 5. Demo dataset (last — it mutates counts) ====
-    const before = { p: DBget().products.length, c: DBget().customers.length, s: DBget().suppliers.length,
-                     sa: DBget().sales.length, pu: DBget().purchases.length, pa: DBget().payments.length };
+    // Full 144-record realistic dataset (22 Nov 2026 rebuild): counts below
+    // are the demo contract — update them together with ux_loadDemoData.
+    const demoKeys = ['products', 'customers', 'suppliers', 'companies', 'warehouses', 'sales', 'purchases', 'payments', 'cheques', 'journals', 'stockTransfers', 'holds', 'tempLedger', 'parked', 'users', 'loginHistory'];
+    const before = {};
+    demoKeys.forEach(k => { before[k] = DBget()[k].length; });
+    const demoExpect = {products:20, customers:12, suppliers:7, companies:6, warehouses:1, sales:24, purchases:12, payments:35, cheques:4, journals:4, stockTransfers:2, holds:3, tempLedger:6, parked:2, users:2, loginHistory:4};
     ok('WS5 demo load succeeds', window.ux_loadDemoData() === true);
-    ok('WS5 demo load creates 5 products', DBget().products.length === before.p + 5, 'got ' + DBget().products.length);
-    ok('WS5 demo load creates 3 customers', DBget().customers.length === before.c + 3);
-    ok('WS5 demo load creates 2 suppliers', DBget().suppliers.length === before.s + 2);
-    ok('WS5 demo load creates 3 sales', DBget().sales.length === before.sa + 3);
-    ok('WS5 demo load creates 2 purchases', DBget().purchases.length === before.pu + 2);
-    ok('WS5 demo load creates 2 payments', DBget().payments.length === before.pa + 2);
+    demoKeys.forEach(k => ok('WS5 demo load creates ' + demoExpect[k] + ' ' + k, DBget()[k].length === before[k] + demoExpect[k], 'got ' + DBget()[k].length + ' (before ' + before[k] + ')'));
     const dc = window.ux_demoCount();
-    ok('WS5 demo counts are 5/3/2/3/2/2', dc.products === 5 && dc.customers === 3 && dc.suppliers === 2 &&
-      dc.sales === 3 && dc.purchases === 2 && dc.payments === 2 && dc.total === 17, JSON.stringify(dc));
-    ok('WS5 all demo records marked demo:true',
-      ['products', 'customers', 'suppliers', 'sales', 'purchases', 'payments'].every(k =>
-        DBget()[k].filter(r => r && (r.name || r.supplier || r.customerName || '') && String(r.name || r.supplier || r.customerName).indexOf('Demo ') === 0).every(r => r.demo === true)));
+    ok('WS5 demo counts total 144', dc.total === 144, JSON.stringify(dc));
+    ok('WS5 demo counts match per collection', demoKeys.every(k => dc[k] === demoExpect[k]), JSON.stringify(dc));
+    ok('WS5 every added record is demo-marked',
+      demoKeys.every(k => DBget()[k].length - before[k] === dc[k]));
     ok('WS5 demo sale references a demo product', (() => {
       const s = DBget().sales.find(x => x && x.demo);
       return s && s.items.length && DBget().products.some(p => p.id === s.items[0].pid && p.demo);
     })());
+    ok('WS5 demo cheque states cover pending/cleared/bounced', (() => {
+      const st = DBget().cheques.filter(c => c && c.demo).map(c => c.status);
+      return st.indexOf('pending') >= 0 && st.indexOf('cleared') >= 0 && st.indexOf('bounced') >= 0;
+    })());
+    ok('WS5 demo dashboard figures are non-zero', window.cashInHand() > 0 && window.totalUdhaar() > 0 && window.totalSupplierDue() > 0,
+      'cash=' + window.cashInHand() + ' udhaar=' + window.totalUdhaar() + ' supDue=' + window.totalSupplierDue());
     ok('WS5 double demo load is refused', window.ux_loadDemoData() === false);
-    ok('WS5 double demo load creates no duplicates', window.ux_demoCount().total === 17);
+    ok('WS5 double demo load creates no duplicates', window.ux_demoCount().total === 144);
     ok('WS5 demo settings html shows counts + wipe button',
-      window.ux_demoSettingsHtml().indexOf('17 records') >= 0 && window.ux_demoSettingsHtml().indexOf('ux_wipeDemoData') >= 0);
+      window.ux_demoSettingsHtml().indexOf('144 records') >= 0 && window.ux_demoSettingsHtml().indexOf('ux_wipeDemoData') >= 0);
     const demoProdId = DBget().products.find(p => p && p.demo).id;
     window.confirm = () => true; // jsdom has no confirm dialog
     ok('WS5 demo wipe succeeds', window.ux_wipeDemoData() === true);
     ok('WS5 demo wipe removes all demo records', window.ux_demoCount().total === 0);
     ok('WS5 demo wipe leaves fixtures untouched',
-      DBget().products.length === before.p && DBget().customers.length === before.c &&
-      DBget().sales.length === before.sa && DBget().products.some(p => p.id === 'prd-pest'));
+      demoKeys.every(k => DBget()[k].length === before[k]) && DBget().products.some(p => p.id === 'prd-pest'));
     ok('WS5 demo wipe writes tombstones', DBget().deleted.some(d => d.id === demoProdId));
     ok('WS5 demo wipe with no demo data returns false', window.ux_wipeDemoData() === false);
   } catch (e) { ok('WS5 section threw: ' + (e && e.message || e), false); }
@@ -1809,7 +1812,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       resetDB();
       await loginAdmin();
       const L = window.License;
-      const LIC = 'ASPOS-TEST-SHOP-ABCD-LZZB';
+      const LIC = 'AMPOS-TEST-SHOP-ABCD-LZZB';
       const setLic = (lic) => { window.eval('DB.settings.license = ' + JSON.stringify(lic) + '; saveDB();'); };
       const now = Date.now();
       const DAY = 86400000;
@@ -1817,11 +1820,11 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       // key format + checksum
       ok('LIC keyValid accepts a good key', L.keyValid(LIC));
       ok('LIC checksumFor matches the key tail', L.checksumFor('TESTSHOPABCD') === 'LZZB');
-      ok('LIC tampered checksum fails', L.keyValid('ASPOS-TEST-SHOP-ABCD-LZZC') === false);
+      ok('LIC tampered checksum fails', L.keyValid('AMPOS-TEST-SHOP-ABCD-LZZC') === false);
       ok('LIC wrong prefix fails', L.keyValid('XXXX-TEST-SHOP-ABCD-LZZB') === false);
-      ok('LIC short key fails', L.keyValid('ASPOS-TEST-SHOP') === false);
-      ok('LIC lowercase + spaces normalize', L.normalizeKey(' aspos-test-shop-abcd-lzzb ') === LIC && L.keyValid('aspos-test-shop-abcd-lzzb'));
-      ok('LIC dashes optional', L.normalizeKey('ASPOSTESTSHOPABCDLZZB') === LIC);
+      ok('LIC short key fails', L.keyValid('AMPOS-TEST-SHOP') === false);
+      ok('LIC lowercase + spaces normalize', L.normalizeKey(' ampos-test-shop-abcd-lzzb ') === LIC && L.keyValid('ampos-test-shop-abcd-lzzb'));
+      ok('LIC dashes optional', L.normalizeKey('AMPOSTESTSHOPABCDLZZB') === LIC);
 
       // endpoint: real deployed license server (20 Nov 2026, Version 1)
       ok('LIC endpoint is the deployed server', L.endpoint() === 'https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec');
@@ -1844,7 +1847,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now });
       ok('LIC lifetime -> active', L.getStatus().state === 'active' && L.isActive() && L.canBill());
       ok('LIC lifetime statusText', L.statusText() === 'Lifetime licence');
-      ok('LIC masked key', L.maskedKey() === 'ASPOS-****-****-****-LZZB');
+      ok('LIC masked key', L.maskedKey() === 'AMPOS-****-****-****-LZZB');
       setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now + 100 * DAY, status: 'active', lastCheck: now });
       ok('LIC year future expiry -> active', L.getStatus().state === 'active' && L.getStatus().daysLeft > 90);
       setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
@@ -1925,7 +1928,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       await wait(600);
       const licCard = doc.getElementById('lic-settings-card');
       ok('LIC settings card renders', !!licCard);
-      ok('LIC settings card shows masked key + type', !!licCard && licCard.innerHTML.indexOf('ASPOS-****-****-****-LZZB') >= 0 && licCard.innerHTML.indexOf('Lifetime') >= 0);
+      ok('LIC settings card shows masked key + type', !!licCard && licCard.innerHTML.indexOf('AMPOS-****-****-****-LZZB') >= 0 && licCard.innerHTML.indexOf('Lifetime') >= 0);
       ok('LIC settings card has recheck button', !!licCard && licCard.innerHTML.indexOf('recheckManual') >= 0);
 
       // license banner: expired shows, active hides

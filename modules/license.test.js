@@ -53,7 +53,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
   try {
     const doc = window.document;
     const L = window.License;
-    const LIC = 'ASPOS-TEST-SHOP-ABCD-LZZB';
+    const LIC = 'AMPOS-TEST-SHOP-ABCD-LZZB';
     const now = Date.now();
     const DAY = 86400000;
     const setLic = (lic) => { window.eval('DB.settings.license = ' + JSON.stringify(lic) + '; saveDB();'); };
@@ -75,11 +75,11 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     // key format + checksum
     ok('keyValid accepts a good key', L.keyValid(LIC));
     ok('checksumFor matches the key tail', L.checksumFor('TESTSHOPABCD') === 'LZZB');
-    ok('tampered checksum fails', L.keyValid('ASPOS-TEST-SHOP-ABCD-LZZC') === false);
+    ok('tampered checksum fails', L.keyValid('AMPOS-TEST-SHOP-ABCD-LZZC') === false);
     ok('wrong prefix fails', L.keyValid('XXXX-TEST-SHOP-ABCD-LZZB') === false);
-    ok('short key fails', L.keyValid('ASPOS-TEST-SHOP') === false);
-    ok('lowercase + spaces normalize', L.normalizeKey(' aspos-test-shop-abcd-lzzb ') === LIC);
-    ok('dashes optional', L.normalizeKey('ASPOSTESTSHOPABCDLZZB') === LIC);
+    ok('short key fails', L.keyValid('AMPOS-TEST-SHOP') === false);
+    ok('lowercase + spaces normalize', L.normalizeKey(' ampos-test-shop-abcd-lzzb ') === LIC);
+    ok('dashes optional', L.normalizeKey('AMPOSTESTSHOPABCDLZZB') === LIC);
 
     // endpoint: real deployed license server (20 Nov 2026, Version 1)
     ok('endpoint is the deployed server', L.endpoint() === 'https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7S7erGpbB1p9qjcMUwnukIxEW-FcM4dsJ8S1OoBCOuPX6MQxskJczQ/exec');
@@ -95,7 +95,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('setup is not active', L.isActive() === false && L.canBill() === false);
     setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now });
     ok('lifetime -> active', L.getStatus().state === 'active' && L.isActive() && L.canBill());
-    ok('masked key', L.maskedKey() === 'ASPOS-****-****-****-LZZB');
+    ok('masked key', L.maskedKey() === 'AMPOS-****-****-****-LZZB');
     setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now + 100 * DAY, status: 'active', lastCheck: now });
     ok('year future expiry -> active', L.getStatus().state === 'active' && L.getStatus().daysLeft > 90);
     setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
@@ -162,7 +162,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     await wait(600);
     const licCard = doc.getElementById('lic-settings-card');
     ok('settings card renders', !!licCard);
-    ok('settings card shows masked key + type', !!licCard && licCard.innerHTML.indexOf('ASPOS-****-****-****-LZZB') >= 0 && licCard.innerHTML.indexOf('Lifetime') >= 0);
+    ok('settings card shows masked key + type', !!licCard && licCard.innerHTML.indexOf('AMPOS-****-****-****-LZZB') >= 0 && licCard.innerHTML.indexOf('Lifetime') >= 0);
     setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
     L.updateBanner();
     ok('banner shows when expired', !doc.getElementById('license-banner').classList.contains('hidden'));

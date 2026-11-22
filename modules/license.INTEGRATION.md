@@ -10,7 +10,7 @@ No other module may implement its own license logic.
 - Types: 1-year (activation + 365 days) and lifetime. Prices NOT set —
   do not put prices anywhere in the app.
 - Expiry: billing locks (no new sale/purchase/entry), old data viewable.
-- Key: `ASPOS-XXXX-XXXX-XXXX-XXXX`, 4th group = checksum of first three
+- Key: `AMPOS-XXXX-XXXX-XXXX-XXXX`, 4th group = checksum of first three
   (same algorithm in `license-server/Code.gs`).
 - Server: ONE free Apps Script project — license API + admin panel.
   Endpoint constant: `LICENSE_ENDPOINT` at the top of `modules/license.js`
@@ -48,7 +48,7 @@ tauri.conf.json via build.py.
 ## Tests
 - `test-frontend.js`: LIC section (46 assertions) + licensed-boot
   assertion; `resetDB` seeds an active lifetime licence
-  (`ASPOS-TEST-SHOP-ABCD-LZZB`, checksum LZZB) so the suite tests a
+  (`AMPOS-TEST-SHOP-ABCD-LZZB`, checksum LZZB) so the suite tests a
   licensed shop. Full suite: 537/537.
 - `modules/license.test.js`: standalone runner, 34/34.
 
