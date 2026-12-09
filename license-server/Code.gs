@@ -10,7 +10,7 @@
  * Kaam:
  *  - License API (POS app ke liye): POST action=activate / check
  *  - Admin panel (Akbar ke liye): doGet() se HTML page — passcode login,
- *    client list, nayi key banana, revoke / extend / PC reset / delete.
+ *    client list, nayi key banana, revoke / extend / convert to lifetime / PC reset / delete.
  *  - VIP dashboard (20 Nov 2026): KPI cards, graphs (activations, type
  *    donut, status bars), expiry alerts aur WhatsApp renewal reminders —
  *    sab adminList() ke data se, koi naya server call nahi.
@@ -92,6 +92,14 @@ function makeKey_() {
 function keyFormatValid_(key) {
   return /^AMPOS-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/.test(key || '');
 }
+/* v1.3.1: checksum validation (same algorithm as the app). The server used
+   to do the sheet lookup on any well-formed key; a malformed/forged key
+   now fails BEFORE the lookup, on every unauthenticated entry point. */
+function keyChecksumValid_(key) {
+  if (!keyFormatValid_(key)) return false;
+  var parts = key.split('-');
+  return keyChecksum_(parts[1] + parts[2] + parts[3]) === parts[4];
+}
 /* machineId column me comma-separated list hoti hai (2 devices tak — PC + phone) */
 function boundList_(v) {
   return String(v || '').split(',').map(function(s) { return s.trim(); }).filter(function(s) { return !!s; });
@@ -165,6 +173,7 @@ function adminApi_(req) {
   if (op === 'issue') return adminIssue(pass, req.data);
   if (op === 'revoke') return adminRevoke(pass, req.key);
   if (op === 'extend') return adminExtend(pass, req.key);
+  if (op === 'convertLifetime') return adminConvertLifetime(pass, req.key);
   if (op === 'resetMachine') return adminResetMachine(pass, req.key);
   if (op === 'delete') return adminDelete(pass, req.key);
   if (op === 'getSettings') return adminGetSettings(pass);
@@ -176,6 +185,7 @@ function adminApi_(req) {
 function apiActivate(req) {
   var key = String(req.key || '').toUpperCase().trim();
   if (!keyFormatValid_(key)) return { ok: false, error: 'Key ka format ghalat hai.' };
+  if (!keyChecksumValid_(key)) return { ok: false, error: 'Key ghalat hai — checksum match nahi hui. Key dobara check karein.' };
   var row = findRow_(key);
   if (!row) return { ok: false, error: 'Ye key nahi mili — key dobara check karein ya Akbar se rabta karein.' };
   var v = row.values;
@@ -204,6 +214,8 @@ function apiActivate(req) {
 
 function apiCheck(req) {
   var key = String(req.key || '').toUpperCase().trim();
+  if (!keyFormatValid_(key)) return { ok: false, error: 'Key ka format ghalat hai.' };
+  if (!keyChecksumValid_(key)) return { ok: false, error: 'Key ghalat hai — checksum match nahi hui. Key dobara check karein.' };
   var row = findRow_(key);
   if (!row) return { ok: false, error: 'Key nahi mili.' };
   var v = row.values;
@@ -220,7 +232,9 @@ function apiCheck(req) {
   if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
     return { ok: false, status: 'expired', type: v[1], expiresAt: Number(v[8]), error: 'License expire ho gayi hai.' };
   updateRow_(row.row, upd);
-  var daysLeft = v[1] === 'lifetime' ? null : Math.ceil((Number(v[8]) - Date.now()) / 86400000);
+  /* v1.3.1: daysLeft exact (floor) — ceil showed 1 day for an expiry 1h
+     away, and a licence expired 1h ago still read as active in the panel. */
+  var daysLeft = v[1] === 'lifetime' ? null : Math.floor((Number(v[8]) - Date.now()) / 86400000);
   return { ok: true, status: 'active', type: v[1], expiresAt: v[8] ? Number(v[8]) : null, daysLeft: daysLeft };
 }
 
@@ -305,8 +319,10 @@ function adminList(pass) {
     var status = v[2];
     var daysLeft = null;
     if (status === 'active' && v[1] !== 'lifetime' && v[8]) {
-      daysLeft = Math.ceil((Number(v[8]) - now) / 86400000);
-      if (daysLeft < 0) status = 'expired';
+      /* v1.3.1: daysLeft exact (floor) + expiry at the real time — ceil let
+         a licence expired <24h ago still show as 'active' in the panel. */
+      daysLeft = Math.max(0, Math.floor((Number(v[8]) - now) / 86400000));
+      if (Number(v[8]) <= now) status = 'expired';
     }
     clients.push({
       key: v[0], type: v[1], status: status,
@@ -358,6 +374,17 @@ function adminExtend(pass, key) {
   updateRow_(row.row, { expiresAt: exp, lastCheck: now });
   logActivity_('extended', row.values[3] || '', key, 'nayi expiry ' + fmtDate_(exp));
   return { ok: true, expiresAt: exp };
+}
+function adminConvertLifetime(pass, key) {
+  if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
+  var row = findRow_(String(key || '').toUpperCase().trim());
+  if (!row) return { ok: false, error: 'Key nahi mili.' };
+  if (row.values[2] === 'revoked') return { ok: false, error: 'Revoke hui license convert nahi hoti.' };
+  if (row.values[1] === 'lifetime') return { ok: false, error: 'Ye license pehle se lifetime hai.' };
+  var now = Date.now();
+  updateRow_(row.row, { type: 'lifetime', expiresAt: null, lastCheck: now });
+  logActivity_('converted', row.values[3] || '', key, '1-Year se Lifetime');
+  return { ok: true, type: 'lifetime', expiresAt: null };
 }
 function adminResetMachine(pass, key) {
   if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
@@ -463,7 +490,7 @@ var SYNC_REG_HEADERS = ['key', 'spreadsheetId', 'url', 'shopName', 'createdAt', 
 var SYNC_CHUNK = 40000; // ek cell me itne characters (Google limit 50000 hai)
 var SYNC_FOLDER_NAME = 'Agri Mall POS Sync';
 var SYNC_MAX_DEVICES = 2; // 1 PC + 1 phone (design doc Q1)
-var SYNC_META_HEADERS = ['savedAt', 'updatedAt', 'syncSeq'];
+var SYNC_META_HEADERS = ['savedAt', 'updatedAt', 'syncSeq', 'activeDb', 'lastPushId', 'lastPushSeq'];
 var SYNC_DB_HEADERS = ['chunk', 'data'];
 
 /* Pretty tabs: shop script ka PRETTY map (jaisa ka taisa) + SaaS collections
@@ -493,6 +520,7 @@ var SYNC_PRETTY = {
 function syncAuth_(req) {
   var key = String(req.key || '').toUpperCase().trim();
   if (!keyFormatValid_(key)) return { ok: false, error: 'Key ka format ghalat hai.' };
+  if (!keyChecksumValid_(key)) return { ok: false, error: 'Key ghalat hai — checksum match nahi hui.' };
   var row = findRow_(key);
   if (!row) return { ok: false, error: 'Key nahi mili.' };
   var v = row.values;
@@ -618,23 +646,36 @@ function styleSyncHeader_(sh, ncols) {
   sh.setFrozenRows(1);
 }
 
-/* ---------------- _meta: savedAt + syncSeq ---------------- */
+/* ---------------- _meta: savedAt + syncSeq + active slot + last pushId ----------------
+   M-S8 (8 Dec 2026): _db ab do slot me hai — '_db' (slot A, purani copy ke
+   liye bhi wahi naam) aur '_dbB' (slot B). Push naya data hamesha GHAR-FAAL
+   (staging) slot me likhta hai, parh kar tasdeeq karta hai, aur sirf phir
+   _meta ki EK write se active slot + seq badalta hai. _meta ki write fail
+   ho to purana slot + purana seq bilkul mehfooz rehte hain — push ke
+   aadhe me fail hone par bhi purana data parhne ke qabil rehta hai.
+   M-S11: _meta me aakhri push ka pushId + us ka seq bhi rehta hai, taake
+   dobara bheja gaya push pehchana ja sake. Purani _meta (sirf 3 column)
+   bhi chalti hai — khaali column ka matlab slot A aur koi pushId nahi. */
 function readShopMeta_(ss) {
   var meta = ss.getSheetByName('_meta');
-  if (!meta || meta.getLastRow() < 2) return { savedAt: 0, seq: 0 };
-  var v = meta.getRange(2, 1, 1, 3).getValues()[0];
-  return { savedAt: Number(v[0] || 0), seq: Number(v[2] || 0) };
+  if (!meta || meta.getLastRow() < 2) return { savedAt: 0, seq: 0, slot: 'A', lastPushId: '', lastPushSeq: 0 };
+  var v = meta.getRange(2, 1, 1, 6).getValues()[0];
+  var slot = String(v[3] || 'A').toUpperCase().trim();
+  if (slot !== 'A' && slot !== 'B') slot = 'A';
+  return { savedAt: Number(v[0] || 0), seq: Number(v[2] || 0), slot: slot, lastPushId: String(v[4] || ''), lastPushSeq: Number(v[5] || 0) };
 }
-function writeShopMeta_(ss, savedAt, seq) {
+function writeShopMeta_(ss, savedAt, seq, slot, pushId) {
   var meta = getShopSheet_(ss, '_meta');
-  clearSyncValues_(meta, 3);
-  meta.getRange(1, 1, 1, 3).setValues([SYNC_META_HEADERS]);
-  meta.getRange(2, 1, 1, 3).setValues([[savedAt, new Date(), seq]]);
+  // Header + data EK hi setValues call me — yehi commit point hai.
+  meta.getRange(1, 1, 2, 6).setValues([SYNC_META_HEADERS, [savedAt, new Date(), seq, slot, pushId || '', seq]]);
 }
 
-/* ---------------- _db: poora DB, chunked JSON ---------------- */
-function readShopDb_(ss) {
-  var dbSh = ss.getSheetByName('_db');
+/* ---------------- _db: poora DB, chunked JSON, dual slot ---------------- */
+function dbSheetName_(slot) {
+  return slot === 'B' ? '_dbB' : '_db';
+}
+function readShopDbSlot_(ss, slot) {
+  var dbSh = ss.getSheetByName(dbSheetName_(slot));
   if (!dbSh || dbSh.getLastRow() < 2) return null;
   var vals = dbSh.getRange(2, 1, dbSh.getLastRow() - 1, 2).getValues();
   var chunks = [];
@@ -647,11 +688,15 @@ function readShopDb_(ss) {
   try { return JSON.parse(chunks.map(function(c) { return c.data; }).join('')); }
   catch (e) { return { corrupt: true }; }
 }
-function writeShopDb_(ss, db) {
+function readShopDb_(ss) {
+  var meta = readShopMeta_(ss);
+  return readShopDbSlot_(ss, meta.slot);
+}
+function writeShopDbSlot_(ss, slot, db) {
   var blob = JSON.stringify(db);
   var parts = [];
   for (var i = 0; i < blob.length; i += SYNC_CHUNK) parts.push(blob.substring(i, i + SYNC_CHUNK));
-  var dbSh = getShopSheet_(ss, '_db');
+  var dbSh = getShopSheet_(ss, dbSheetName_(slot));
   clearSyncValues_(dbSh, 2);
   dbSh.getRange(1, 1, 1, 2).setValues([SYNC_DB_HEADERS]);
   if (parts.length) {
@@ -662,6 +707,16 @@ function writeShopDb_(ss, db) {
     rng.setNumberFormat('@');
     rng.setValues(rows);
   }
+}
+/* Staging slot me likhi copy ko parh kar tasdeeq karein — parse ho aur
+   savedAt wahi ho jo likha tha. Ghalat nikle to commit nahi hota. */
+function verifyShopDbSlot_(ss, slot, db) {
+  try {
+    var back = readShopDbSlot_(ss, slot);
+    if (!back || back.corrupt) return false;
+    if (Number(back.savedAt || 0) !== Number(db.savedAt || 0)) return false;
+    return true;
+  } catch (e) { return false; }
 }
 
 /* ---------------- pretty tabs + settings + top items + light dashboard ---------------- */
@@ -780,13 +835,27 @@ function writeShopLightDashboard_(ss, db) {
   sh.setColumnWidth(2, 220);
 }
 
-/* ---------------- syncPush: CAS + dumb-store write ---------------- */
+/* ---------------- syncPush: CAS + dumb-store write ----------------
+   M-S12: lock ke andar auth DOBARA check hoti hai — lock ka wait karte
+   hue revoke/expiry ho jaye to purani auth par write nahi hoti.
+   M-S11: pushId (optional) — dobara bheja gaya push dobara likhe baghair
+   maujooda seq ke saath kamyab wapas hota hai. pushId ke baghair push
+   pehle jaisa hi chalta hai.
+   M-S8: naya data pehle staging slot me likha + tasdeeq kiya jata hai;
+   _meta/seq sirf aakhir me badalta hai, is liye aadha fail hone wala
+   push purana data kharab nahi karta. */
 function syncPush_(req) {
   var auth = syncAuth_(req);
   if (!auth.ok) return auth;
   return syncWithLock_(function() {
+    var auth2 = syncAuth_(req);
+    if (!auth2.ok) return auth2;
+    auth = auth2;
     var ss = openShopSpreadsheet_(auth.key);
-    var meta = ss ? readShopMeta_(ss) : { savedAt: 0, seq: 0 };
+    var meta = ss ? readShopMeta_(ss) : { savedAt: 0, seq: 0, slot: 'A', lastPushId: '', lastPushSeq: 0 };
+    var pushId = String(req.pushId || '').trim();
+    if (pushId && meta.lastPushId === pushId)
+      return { ok: true, savedAt: meta.savedAt, seq: meta.seq, duplicate: true };
     var baseSeq = (req.baseSeq === null || req.baseSeq === undefined) ? null : Number(req.baseSeq);
     if ((baseSeq === null && meta.seq > 0) || (baseSeq !== null && baseSeq !== meta.seq))
       return { ok: false, error: 'stale', savedAt: meta.savedAt, seq: meta.seq };
@@ -803,8 +872,18 @@ function syncPush_(req) {
     var savedAt = Math.max(Number(req.savedAt || 0), Number(meta.savedAt || 0), Number(db.savedAt || 0));
     db.savedAt = savedAt;
     var seq = meta.seq + 1;
-    writeShopDb_(ss, db);
-    writeShopMeta_(ss, savedAt, seq);
+    // Staging slot: faal slot theek ho to doosra slot, warna kharab/khaali
+    // faal slot hi (taake achhi fallback copy kabhi overwrite na ho).
+    var activeDb = readShopDbSlot_(ss, meta.slot);
+    var target = (activeDb && !activeDb.corrupt) ? (meta.slot === 'A' ? 'B' : 'A') : meta.slot;
+    try {
+      writeShopDbSlot_(ss, target, db);
+    } catch (e) {
+      return { ok: false, error: 'Server par data likhte hue kharabi — server ka purana data mehfooz hai, dobara sync karein.' };
+    }
+    if (!verifyShopDbSlot_(ss, target, db))
+      return { ok: false, error: 'Server par likhi copy ki tasdeeq nahi hui — server ka purana data mehfooz hai, dobara sync karein.' };
+    writeShopMeta_(ss, savedAt, seq, target, pushId);
     // M9: cosmetic writes (pretty tabs / top items / dashboard) ka fail
     // hona push ko fail NA kare — _db + _meta + seq pehle hi update ho
     // chuke hote hain, is liye inhe alag try/catch me chalayein.
@@ -817,7 +896,10 @@ function syncPush_(req) {
   });
 }
 
-/* ---------------- syncPull: read snapshot (kabhi create nahi karta) ---------------- */
+/* ---------------- syncPull: read snapshot (kabhi create nahi karta) ----------------
+   M-S8: faal slot kharab parse ho to pichli mehfooz copy (doosra slot)
+   warning ke saath wapas hoti hai, khaali error nahi. Dono slot kharab
+   hon to hi error — us waqt mehfooz copy maujood hi nahi hoti. */
 function syncPull_(req) {
   var auth = syncAuth_(req);
   if (!auth.ok) return auth;
@@ -825,8 +907,16 @@ function syncPull_(req) {
     var ss = openShopSpreadsheet_(auth.key);
     if (!ss) return { ok: true, savedAt: 0, seq: 0, db: null };
     var meta = readShopMeta_(ss);
-    var db = readShopDb_(ss);
-    if (db && db.corrupt) return { ok: false, error: 'Server ka data kharab hai — Akbar se rabta karein.' };
+    var db = readShopDbSlot_(ss, meta.slot);
+    var otherSlot = meta.slot === 'A' ? 'B' : 'A';
+    if ((db && db.corrupt) || (db === null && meta.seq > 0)) {
+      var fb = readShopDbSlot_(ss, otherSlot);
+      if (fb && !fb.corrupt) {
+        syncTouchRegistry_(auth.key, 'lastPullAt', Date.now());
+        return { ok: true, savedAt: meta.savedAt, seq: meta.seq, db: fb, fallback: true, warning: 'Server ki taaza copy kharab hai — pichli mehfooz copy di ja rahi hai. Akbar se rabta karein.' };
+      }
+      if (db && db.corrupt) return { ok: false, error: 'Server ka data kharab hai — Akbar se rabta karein.' };
+    }
     syncTouchRegistry_(auth.key, 'lastPullAt', Date.now());
     return { ok: true, savedAt: meta.savedAt, seq: meta.seq, db: db };
   });
@@ -847,8 +937,6 @@ function doGet(e) {
     .setTitle('Agri Mall POS — License Admin');
 }
 
-/* ---------------- admin panel page (Akbar ke liye) ----------------
-   NOTE: is template literal ke andar backtick (`) ya ${...} use NA karein. */
 var PANEL_HTML = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agri Mall POS — License Admin</title>
@@ -1397,7 +1485,7 @@ function loadActivity(){
   }, function(){ el('activity-list').innerHTML = '<p class="small">Activity load nahi hui.</p>'; });
 }
 function actText(a){
-  var verbs = { issued: 'key issued', activated: 'license activate hui', revoked: 'license revoke hui', extended: 'license extend hui', 'pc-reset': 'PC reset hua', deleted: 'client delete hua', 'device-bound': 'naya device attach hua' };
+  var verbs = { issued: 'key issued', activated: 'license activate hui', revoked: 'license revoke hui', extended: 'license extend hui', converted: 'license lifetime mein convert hui', 'pc-reset': 'PC reset hua', deleted: 'client delete hua', 'device-bound': 'naya device attach hua' };
   return verbs[a.action] || a.action;
 }
 function fmtDateTime(ms){
@@ -1530,6 +1618,7 @@ function render(){
       '<td>' + fmtSyncTime(c.lastSyncAt) + '</td>' +
       '<td><button class="btn btn-green btn-sm" data-act="waClient" data-key="' + c.key + '">WhatsApp</button>' +
       (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" data-act="extendKey" data-key="' + c.key + '">+1 Year</button>' : '') +
+      ((c.type !== 'lifetime' && c.status !== 'revoked') ? '<button class="btn btn-amber btn-sm" data-act="convertKey" data-key="' + c.key + '">Lifetime</button>' : '') +
       '<button class="btn btn-blue btn-sm" data-act="resetMachine" data-key="' + c.key + '">PC Reset</button>' +
       '<button class="btn btn-red btn-sm" data-act="revokeKey" data-key="' + c.key + '">Revoke</button>' +
       '<button class="btn btn-ghost btn-sm" data-act="deleteKey" data-key="' + c.key + '">Delete</button></td></tr>';
@@ -1612,6 +1701,17 @@ function extendKey(key){
     }, function(a){ alert('Extend ho gayi — nayi expiry: ' + fmtDate(a.expiresAt)); load(); }, function(){ fail(e); });
   });
 }
+function convertKey(key){
+  if(!confirm('Is license ko Lifetime mein convert karein? Ye wapas nahi hoga — expiry hamesha ke liye khatam ho jayegi.')) return;
+  api('convertLifetime', { key: key }, function(r){ if(!r.ok) alert(r.error); else { alert('Lifetime mein convert ho gayi — ab is ki koi expiry nahi.'); load(); } },
+  function(e){
+    recheckList(function(list){
+      var a = null;
+      list.forEach(function(c){ if(c.key === key) a = c; });
+      return (a && a.type === 'lifetime') ? a : null;
+    }, function(a){ alert('Lifetime mein convert ho gayi — ab is ki koi expiry nahi.'); load(); }, function(){ fail(e); });
+  });
+}
 function resetMachine(key){
   if(!confirm('Is client ka PC reset karein? (Naye computer par activate ho jayegi)')) return;
   api('resetMachine', { key: key }, function(r){ if(!r.ok) alert(r.error); else { alert('PC reset ho gaya.'); load(); } });
@@ -1669,6 +1769,7 @@ function showDetail(key){
   h += '<div style="margin-top:14px;display:flex;gap:6px;flex-wrap:wrap">' +
     '<button class="btn btn-green btn-sm" data-act="waClient" data-key="' + c.key + '">WhatsApp</button>' +
     (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" data-act="extendKey" data-key="' + c.key + '">+1 Year</button>' : '') +
+    ((c.type !== 'lifetime' && c.status !== 'revoked') ? '<button class="btn btn-amber btn-sm" data-act="convertKey" data-key="' + c.key + '">Lifetime</button>' : '') +
     '<button class="btn btn-blue btn-sm" data-act="resetMachine" data-key="' + c.key + '">PC Reset</button>' +
     '<button class="btn btn-red btn-sm" data-act="revokeKey" data-key="' + c.key + '">Revoke</button>' +
     '<button class="btn btn-ghost btn-sm" data-act="deleteKey" data-key="' + c.key + '">Delete</button></div>';
@@ -1700,6 +1801,7 @@ function onPanelClick(ev){
   else if(act === 'showDetail') showDetail(key);
   else if(act === 'waClient') waClient(key);
   else if(act === 'extendKey') extendKey(key);
+  else if(act === 'convertKey') convertKey(key);
   else if(act === 'resetMachine') resetMachine(key);
   else if(act === 'revokeKey') revokeKey(key);
   else if(act === 'deleteKey') deleteKey(key);

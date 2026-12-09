@@ -1,7 +1,8 @@
 /* WS2 Accounting & Reports — headless DOM tests (test-frontend.js style).
-   Run AFTER integration (module inlined into src/index.html via build.py),
-   or point AC_TEST_HTML at a simulated build (pos-base.html + surgical
-   edits + modules/accounting.js inlined) to verify before integration:
+   DEFAULT target: the CURRENT modules/accounting.js spliced into
+   pos-base.html (the same block the integrator inlines), so plain
+   `node modules/accounting.test.js` always tests the module source.
+   AC_TEST_HTML overrides with a prebuilt file (e.g. src/index.html):
      AC_TEST_HTML=/tmp/ac-built.html node modules/accounting.test.js
    All fixtures use obviously fake names. Run: node modules/accounting.test.js
    (requires jsdom — same dependency as test-frontend.js). */
@@ -9,8 +10,25 @@ const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
 
-const htmlPath = process.env.AC_TEST_HTML || path.join(__dirname, '..', 'src', 'index.html');
-const html = fs.readFileSync(htmlPath, 'utf-8');
+function buildTestHtml() {
+  const mod = fs.readFileSync(path.join(__dirname, 'accounting.js'), 'utf-8');
+  const base = fs.readFileSync(path.join(__dirname, '..', 'pos-base.html'), 'utf-8');
+  const startMarker = '/* =============== SaaS module: accounting.js (inlined; source of truth: modules/accounting.js) =============== */';
+  const endMarker = '/* =============== SaaS module: users.js (inlined; source of truth: modules/users.js) =============== */';
+  const s = base.indexOf(startMarker), e = base.indexOf(endMarker);
+  if (s < 0 || e < 0 || e <= s) throw new Error('accounting splice markers not found in pos-base.html');
+  return base.slice(0, s) + startMarker + '\n' + mod + '\n' + base.slice(e);
+}
+
+let htmlPath = process.env.AC_TEST_HTML || null;
+let html;
+if (htmlPath) {
+  html = fs.readFileSync(htmlPath, 'utf-8');
+} else {
+  html = buildTestHtml();
+  htmlPath = path.join(require('os').tmpdir(), 'ac-built-test.html');
+  fs.writeFileSync(htmlPath, html);
+}
 const errors = [];
 
 const dom = new JSDOM(html, {
@@ -50,9 +68,15 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     ok('module loaded (ac_trialBalance exists)', typeof window.ac_trialBalance === 'function');
     if (typeof window.ac_vAccounting !== 'function') throw new Error('accounting module not inlined in ' + htmlPath);
 
-    // login as admin
-    doc.getElementById('login-name').value = 'Shop Owner';
-    doc.getElementById('login-pin').value = '1234';
+    // login as admin (username+password; PIN-era login-name/login-pin removed)
+    // Phase 4 license: seed an ACTIVE lifetime licence, hide the activation
+    // screen the boot showed, and run the normal boot (test-frontend.js pattern).
+    window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()}; saveDB();`);
+    doc.getElementById('license-screen').classList.add('hidden');
+    window.bootAfterLicense();
+    window.eval(`Users.createFirstAdmin('1234')`);
+    doc.getElementById('login-user').value = 'admin';
+    doc.getElementById('login-pass').value = '1234';
     window.doLogin();
     await wait(400);
     ok('admin login ok', ev('session && session.role') === 'admin');
@@ -161,7 +185,7 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     ok('area ledger hides zero balance (A=0) by default', al.count === 2, 'got ' + al.count);
     ev('ac_areaZero=true;');
     ok('area ledger shows zero balances when toggled', ev('ac_areaLedgerData()').count === 3);
-    ev('ac_areaZero=false; ac_areaFilter="Demo Chak 2";');
+    ev('ac_areaZero=false; ac_areaFilter="demo2";');
     const al2 = ev('ac_areaLedgerData()');
     ok('area ledger filter by area: only Demo Chak 2 / B 1600', al2.groups.length === 1 && al2.count === 1 && al2.total === 1600);
     ev('ac_areaFilter="all"; ac_areaSort="name";');
@@ -181,7 +205,7 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     ok('receivable filter accType=regular empties', ev('ac_payRecvData()').rows.length === 0);
     ev('ac_prAccType="all"; ac_prLedgerType="season";');
     ok('receivable filter ledgerType=season keeps B', ev('ac_payRecvData()').rows.length === 1);
-    ev('ac_prLedgerType="all"; ac_prArea="Demo Chak 1";');
+    ev('ac_prLedgerType="all"; ac_prArea="demo1";');
     ok('receivable filter area=Demo Chak 1 empties', ev('ac_payRecvData()').rows.length === 0);
     ev('ac_prArea="all"; ac_prTab="pay";');
     const prP = ev('ac_payRecvData()');
@@ -300,6 +324,171 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     window.ac_delJournal(j3.id);
     ok('deleting supplier journal restores payable + cash', balS() === s0 && ev('cashInHand()') === cash0);
 
+    // ---------- v1.3.1: C6 other income excludes loans / capital / hold advances ----------
+    push('payments', { id: 'ac-pay-loan', no: 'RCPT-LOAN', date: D0, ts: Date.now() - 1000, type: 'in', kind: 'customer', accountId: null, accountName: 'Brother Loan (Nov 10 tak wapis)', amount: 330000, method: 'cash', status: 'cleared', category: '', expFor: '', ref: '', purpose: 'Brother se loan - 10 Nov 2026 tak wapis karna hai', notes: 'Bhai se liya hua loan, 10 Nov 2026 tak wapis' });
+    push('payments', { id: 'ac-pay-hold', no: 'RCPT-HOLD', date: D0, ts: Date.now() - 900, type: 'in', kind: 'customer', accountId: null, accountName: 'Walk-in Hold', amount: 1500, method: 'cash', status: 'cleared', category: '', expFor: '', ref: '', purpose: 'Hold advance', notes: 'Hold booking advance' });
+    push('payments', { id: 'ac-pay-cap', no: 'RCPT-CAP', date: D0, ts: Date.now() - 800, type: 'in', kind: 'customer', accountId: null, accountName: 'Adnan Akbar', amount: 35000, method: 'cash', status: 'cleared', category: '', expFor: '', ref: 'New Invest', purpose: 'supplier/Vendor Payments', notes: 'Agri Friend supplier/Vendor Payments kliye Shop ko diye' });
+    push('payments', { id: 'ac-pay-inc', no: 'RCPT-INC', date: D0, ts: Date.now() - 700, type: 'in', kind: 'customer', accountId: null, accountName: '', amount: 5000, method: 'cash', status: 'cleared', category: 'Other Income', expFor: '', ref: '', purpose: '', notes: '' });
+    push('payments', { id: 'ac-pay-inc2', no: 'RCPT-INC2', date: D0, ts: Date.now() - 600, type: 'in', kind: 'customer', accountId: null, accountName: '', amount: 2000, method: 'cash', status: 'cleared', category: '', expFor: '', ref: '', purpose: 'Commission received', notes: '' });
+    ok('C6 loan payment is not other income', ev('ac_isOtherIncome(DB.payments.find(p=>p.id==="ac-pay-loan"))') === false);
+    ok('C6 hold advance (walk-in, no account) is not other income', ev('ac_isOtherIncome(DB.payments.find(p=>p.id==="ac-pay-hold"))') === false);
+    ok('C6 capital injection (New Invest) is not other income', ev('ac_isOtherIncome(DB.payments.find(p=>p.id==="ac-pay-cap"))') === false);
+    ok('C6 marked income (category Other Income) counts', ev('ac_isOtherIncome(DB.payments.find(p=>p.id==="ac-pay-inc"))') === true);
+    ok('C6 marked income (purpose Commission) counts', ev('ac_isOtherIncome(DB.payments.find(p=>p.id==="ac-pay-inc2"))') === true);
+    const plFix = ev('ac_plData("' + D2 + '","' + D0 + '")');
+    ok('C6 P&L other income = 7000 (loan 330000 + hold 1500 + capital 35000 excluded)', plFix.otherIncome === 7000, 'got ' + plFix.otherIncome);
+    ok('C6 P&L net = gross 1500 + income 7000 − shop 500', plFix.net === 8000, 'got ' + plFix.net);
+
+    // ---------- v1.3.1: C9 linked Dasti excluded from ac_dastiAsOf ----------
+    ok('C9 dasti before = 1500 (unlinked only)', ev('ac_dastiAsOf("' + D0 + '")') === 1500, 'got ' + ev('ac_dastiAsOf("' + D0 + '")'));
+    push('payments', { id: 'ac-pay-dasti', no: 'RCPT-DASTI', date: D0, ts: Date.now() - 500, type: 'out', kind: 'customer', accountId: 'ac-cus-a', accountName: 'Demo Customer A', amount: 2000, method: 'cash', status: 'cleared', category: 'Dasti Advance', expFor: '', ref: '', purpose: '', notes: '' });
+    ok('C9 linked Dasti does NOT change ac_dastiAsOf (still 1500)', ev('ac_dastiAsOf("' + D0 + '")') === 1500, 'got ' + ev('ac_dastiAsOf("' + D0 + '")'));
+    ok('C9 linked Dasti lives in khata only (A 0→2000)', balA() === 2000, 'got ' + balA());
+
+    // ---------- v1.3.1: M-M2 bank-paid purchase advances ----------
+    const bank0 = ev('ac_bankBalanceAsOf("' + D0 + '")');
+    const cbBankOut0 = ev('ac_cashBookData("' + D0 + '")').bankOut;
+    push('purchases', { id: 'ac-pur-bank', date: D0, ts: Date.now() - 400, supplier: 'Bank Advance Supplier', phone: '', invoiceRef: 'GRN-BANK-1', driver: {}, items: [], goodsTotal: 2000, freight: 0, labour: 0, otherCost: 0, landed: 0, total: 2000, advance: 2000, advMethod: 'bank', balance: 0, status: 'ordered' });
+    ok('M-M2 bank advance reduces bank balance by 2000', ev('ac_bankBalanceAsOf("' + D0 + '")') === bank0 - 2000, 'got ' + ev('ac_bankBalanceAsOf("' + D0 + '")') + ' vs ' + bank0);
+    ok('M-M2 cash-book bank summary shows the bank advance out', ev('ac_cashBookData("' + D0 + '")').bankOut === cbBankOut0 + 2000, 'got ' + ev('ac_cashBookData("' + D0 + '")').bankOut);
+    ok('M-M2 bank advance does NOT touch cash (372000)', ev('cashInHand()') === 372000, 'got ' + ev('cashInHand()'));
+
+    // ---------- v1.3.1: M-S15 delete cleared cheque reverses payment; M-S21 clearedDate ----------
+    const bB1 = balB(); // 1000
+    const bankD1Before = ev('ac_bankBalanceAsOf("' + D1 + '")');
+    const bankD0Before = ev('ac_bankBalanceAsOf("' + D0 + '")');
+    openChq('customer', 'ac-cus-b', 'Demo Bank', 'CHQ-101', 700, D1, D3);
+    const chq101 = DBget().cheques.find(c => c.chequeNo === 'CHQ-101');
+    ok('M-S21 cheque saved pending (issue D1)', !!chq101 && chq101.status === 'pending');
+    ok('M-S21 pending cheque not in bank yet', ev('ac_bankBalanceAsOf("' + D0 + '")') === bankD0Before);
+    window.ac_clearCheque(chq101.id);
+    const pay101 = DBget().payments.find(p => p.id === chq101.linkedPaymentId);
+    ok('M-S21 cleared payment stores clearedDate = today', pay101 && pay101.clearedDate === D0, pay101 && pay101.clearedDate);
+    ok('M-S21 bank as of ISSUE date excludes cleared cheque', ev('ac_bankBalanceAsOf("' + D1 + '")') === bankD1Before, 'got ' + ev('ac_bankBalanceAsOf("' + D1 + '")'));
+    ok('M-S21 bank as of CLEAR date includes it (+700)', ev('ac_bankBalanceAsOf("' + D0 + '")') === bankD0Before + 700, 'got ' + ev('ac_bankBalanceAsOf("' + D0 + '")'));
+    ok('M-S15 khata still reduced while cleared (B 300)', balB() === bB1 - 700, 'got ' + balB());
+    window.ac_delCheque(chq101.id);
+    ok('M-S15 deleting cleared cheque removes the cheque', !DBget().cheques.some(c => c.id === chq101.id));
+    ok('M-S15 deleting cleared cheque reverses its payment', !DBget().payments.some(p => p.id === chq101.linkedPaymentId));
+    ok('M-S15 khata restored after cleared-cheque delete (B 1000)', balB() === bB1, 'got ' + balB());
+    ok('M-S15 bank restored after cleared-cheque delete', ev('ac_bankBalanceAsOf("' + D0 + '")') === bankD0Before, 'got ' + ev('ac_bankBalanceAsOf("' + D0 + '")'));
+
+    // ---------- v1.3.1: duplicate cheque + dueDate validation + NaN guard ----------
+    const chqCount0 = DBget().cheques.length;
+    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-102', 100, D0, D3);
+    ok('duplicate test cheque saved', DBget().cheques.filter(c => c.chequeNo === 'CHQ-102').length === 1);
+    openChq('customer', 'ac-cus-b', 'Demo Bank', 'CHQ-102', 200, D0, D3);
+    ok('duplicate (bank, chequeNo) rejected', DBget().cheques.filter(c => c.chequeNo === 'CHQ-102').length === 1 && DBget().cheques.length === chqCount0 + 1);
+    openChq('customer', 'ac-cus-b', 'demo bank', 'chq-102', 200, D0, D3);
+    ok('duplicate check is case-insensitive', DBget().cheques.filter(c => c.chequeNo === 'CHQ-102').length === 1 && DBget().cheques.length === chqCount0 + 1);
+    ok('dueDate validator: due < issue rejected', ev('ac_validateChequeDates("' + D0 + '","' + D1 + '")').ok === false);
+    ok('dueDate validator: malformed due rejected', ev('ac_validateChequeDates("' + D0 + '","not-a-date")').ok === false);
+    ok('dueDate validator: malformed issue rejected', ev('ac_validateChequeDates("2026-13-01","' + D3 + '")').ok === false);
+    ok('dueDate validator: due == issue allowed', ev('ac_validateChequeDates("' + D1 + '","' + D1 + '")').ok === true);
+    ok('dueDate validator: future issue warns but allows', (() => { const v = ev('ac_validateChequeDates("' + D5 + '","' + D5 + '")'); return v.ok === true && !!v.warn; })());
+    openChq('customer', 'ac-cus-b', 'Demo Bank', 'CHQ-103', 100, D0, D1);
+    ok('form rejects dueDate before issueDate', !DBget().cheques.some(c => c.chequeNo === 'CHQ-103'));
+    ok('daysBetween returns null for malformed date', ev('ac_daysBetween("' + D0 + '","garbage")') === null && ev('ac_daysBetween("' + D0 + '","' + D3 + '")') === 3);
+    const Dp1 = fmtD(new Date(Date.now() + 86400000));
+    ev('DB.cheques.push({id:"ac-chq-bad", partyId:"ac-cus-a", partyName:"Demo Customer A", partyType:"customer", direction:"in", bank:"Demo Bank", chequeNo:"CHQ-BAD", amount:50, issueDate:"' + D0 + '", dueDate:"' + Dp1 + 'x", status:"pending", linkedPaymentId:null, note:"", ts:Date.now()})');
+    ok('malformed dueDate renders "Due date ghalat", never NaN', (() => { const h = ev('ac_chequeAlertHtml()'); return h.indexOf('NaN') < 0 && h.indexOf('Due date ghalat') >= 0; })());
+    ev('DB.cheques=DB.cheques.filter(c=>c.id!=="ac-chq-bad")');
+    window.ac_bounceCheque(DBget().cheques.find(c => c.chequeNo === 'CHQ-102').id);
+    ok('duplicate-test cheque bounced for cleanup', DBget().cheques.find(c => c.chequeNo === 'CHQ-102').status === 'bounced');
+
+    // ---------- v1.3.1: record locking on cheque bounce/delete paths ----------
+    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-104', 100, D0, D3);
+    const chq104 = DBget().cheques.find(c => c.chequeNo === 'CHQ-104');
+    ev(`usr_lockRecord('payments','${chq104.linkedPaymentId}','test lock')`);
+    window.ac_bounceCheque(chq104.id);
+    ok('locked payment blocks bounce', DBget().cheques.find(c => c.id === chq104.id).status === 'pending' && DBget().payments.some(p => p.id === chq104.linkedPaymentId));
+    ev(`usr_unlockRecord('payments','${chq104.linkedPaymentId}')`);
+    window.ac_bounceCheque(chq104.id);
+    ok('bounce works after unlock', DBget().cheques.find(c => c.id === chq104.id).status === 'bounced');
+    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-105', 100, D0, D3);
+    const chq105 = DBget().cheques.find(c => c.chequeNo === 'CHQ-105');
+    ev(`usr_lockRecord('payments','${chq105.linkedPaymentId}','test lock')`);
+    window.ac_delCheque(chq105.id);
+    ok('locked payment blocks cheque delete', DBget().cheques.some(c => c.id === chq105.id));
+    ev(`usr_unlockRecord('payments','${chq105.linkedPaymentId}')`);
+    window.ac_delCheque(chq105.id);
+    ok('delete works after unlock', !DBget().cheques.some(c => c.id === chq105.id));
+
+    // ---------- v1.3.1 follow-up: record locking on cheque clear path ----------
+    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-106', 100, D0, D3);
+    const chq106 = DBget().cheques.find(c => c.chequeNo === 'CHQ-106');
+    ev(`usr_lockRecord('payments','${chq106.linkedPaymentId}','test lock')`);
+    window.ac_clearCheque(chq106.id);
+    ok('locked payment blocks cheque clear', DBget().cheques.find(c => c.id === chq106.id).status === 'pending' && DBget().payments.find(p => p.id === chq106.linkedPaymentId).status === 'pending');
+    ev(`usr_unlockRecord('payments','${chq106.linkedPaymentId}')`);
+    window.ac_clearCheque(chq106.id);
+    ok('clear works after unlock', DBget().cheques.find(c => c.id === chq106.id).status === 'cleared' && DBget().payments.find(p => p.id === chq106.linkedPaymentId).status === 'cleared');
+
+    // ---------- v1.3.1 follow-up: deleting a cleared cheque's payment (delPayment hook) ----------
+    const pay106id = chq106.linkedPaymentId;
+    window.delPayment(pay106id);
+    await wait(100);
+    const chq106after = DBget().cheques.find(c => c.id === chq106.id);
+    ok('delPayment on cleared cheque payment returns the cheque (not pending)', chq106after.status === 'returned', chq106after.status);
+    ok('cleared cheque has no dangling linkedPaymentId', !chq106after.linkedPaymentId);
+    ok('cleared cheque leaves the cleared register', !DBget().cheques.some(c => c.id === chq106.id && c.status === 'cleared'));
+
+    // ---------- v1.3.1: M-S20 journal with deleted party ----------
+    push('customers', { id: 'ac-cus-gone', name: 'Demo Gone', phone: '0300-0000009', village: 'Demo Chak 1', accType: 'regular', ledgerType: 'regular', creditLimit: 0, markupRate: 0, seasonCloses: [], opening: 0, openingDir: 'owed', ts: Date.now() });
+    const aBefore = balA(), bBefore = balB();
+    openJrn('ac-cus-a', 'ac-cus-gone', 100, 'Test deleted party journal');
+    const jGone = DBget().journals.find(j => j.note === 'Test deleted party journal');
+    ok('journal to temp party saved', !!jGone);
+    ok('journal moved balances (A −100)', balA() === aBefore - 100, 'got ' + balA());
+    ev('DB.customers=DB.customers.filter(c=>c.id!=="ac-cus-gone")');
+    window.ac_openJournal(jGone.id);
+    ok('edit form shows [deleted party] for the gone party', (doc.getElementById('ac-jr-to').innerHTML || '').indexOf('[deleted party]') >= 0);
+    window.ac_saveJournal();
+    ok('save refused while party is deleted', DBget().journals.find(j => j.id === jGone.id).toAccountId === 'ac-cus-gone');
+    doc.getElementById('ac-jr-to').value = 'ac-cus-b';
+    window.ac_saveJournal();
+    ok('re-pointing to a live party saves', DBget().journals.find(j => j.id === jGone.id).toAccountId === 'ac-cus-b');
+    window.ac_delJournal(jGone.id);
+    ok('deleting the journal restores balances', balA() === aBefore && balB() === bBefore);
+
+    // ---------- v1.3.1: P&L identity (round per-item once, reuse) ----------
+    push('sales', { id: 'ac-sale-frac', no: 'INV-TEST-FRAC', date: D0, ts: Date.now() - 100, customerId: null, customerName: 'Walk-in', walkin: true, walkinPhone: '', items: [{ pid: null, name: 'Frac Item', qty: 1, unit: 'pc', rate: 10.4, cost: 5.2, amount: 10 }, { pid: null, name: 'Frac Item', qty: 1, unit: 'pc', rate: 10.4, cost: 5.2, amount: 10 }], subtotal: 21, discount: 0, discPct: 0, total: 21, paid: 21, due: 0, cashPaid: 21, method: 'cash', by: 'admin', cashier: 'Shop Owner' });
+    const plId = ev('ac_plData("' + D0 + '","' + D0 + '")');
+    ok('P&L identity holds with fractional rates (Sales − COGS = Gross)', plId.salesTotal - plId.cogs === plId.gross, 'sales=' + plId.salesTotal + ' cogs=' + plId.cogs + ' gross=' + plId.gross);
+
+    // ---------- v1.3.1: expired batches excluded from stock value ----------
+    const sv0 = ev('ac_stockValueAsOf("' + D0 + '")');
+    push('products', { id: 'ac-prd-exp', name: 'Demo Expired', sku: 'DEMO-EXP', category: 'Pesticide', manufacturer: 'Demo Agro', unit: 'bottle', cost: 100, price: 150, stock: 10, batches: [{ bid: 'b-exp', qty: 10, cost: 100, expiry: '2026-01-01', origQty: 10 }], alertQty: 5, active: true, ts: Date.now() });
+    ok('expired batch adds nothing to stock value', ev('ac_stockValueAsOf("' + D0 + '")') === sv0, 'got ' + ev('ac_stockValueAsOf("' + D0 + '")') + ' vs ' + sv0);
+    push('products', { id: 'ac-prd-fresh', name: 'Demo Fresh', sku: 'DEMO-FRSH', category: 'Pesticide', manufacturer: 'Demo Agro', unit: 'bottle', cost: 200, price: 300, stock: 5, batches: [{ bid: 'b-frsh', qty: 5, cost: 200, expiry: '2027-01-01', origQty: 5 }], alertQty: 5, active: true, ts: Date.now() });
+    ok('live batch still counts in stock value (+1000)', ev('ac_stockValueAsOf("' + D0 + '")') === sv0 + 1000, 'got ' + ev('ac_stockValueAsOf("' + D0 + '")'));
+
+    // ---------- v1.3.1: area normalization (ac_normArea) ----------
+    const spell173 = ["Chak No 173TDA", "Chak NO 173TDA", "173/TDA", "Chak No 173 TDA", "CHak No 173TDA", "173 TDA", "173 /TDA", "CHAK NO 173 /TDA", "Chak NO 173 TDA"];
+    ok('normalizer maps all 9 live 173TDA spellings to one key', spell173.every(s => ev('ac_normArea("' + s + '")') === '173tda'));
+    ok('normalizer: A173 variants stay separate from 173tda', ['A173TDA', 'Chak A73TDA', 'Chak NO A173TDA', 'Chak no A173TDA'].every(s => ev('ac_normArea("' + s + '")') !== '173tda'));
+    ok('normalizer: Chak No 173A/TDA keys to 173atda, not 173tda', ev('ac_normArea("Chak No 173A/TDA")') === '173atda');
+    ok('normalizer: bare 173 stays 173', ev('ac_normArea("173")') === '173');
+    ok('normalizer: 512 vs 512tda stay separate', ev('ac_normArea("512 Chak")') === '512' && ev('ac_normArea("Chak No 512 TDA")') === '512tda');
+    ok('normalizer: empty village keys to empty', ev('ac_normArea("")') === '' && ev('ac_normArea("   ")') === '');
+    ok('no hardcoded area list in the product', ev('typeof AC_CANONICAL_AREAS') === 'undefined');
+    push('customers', { id: 'ac-cus-173a', name: 'Demo 173 A', phone: '0300-0000011', village: 'Chak No 173TDA', accType: 'regular', ledgerType: 'regular', creditLimit: 0, markupRate: 0, seasonCloses: [], opening: 100, openingDir: 'owed', ts: Date.now() });
+    push('customers', { id: 'ac-cus-173b', name: 'Demo 173 B', phone: '0300-0000012', village: '173/TDA', accType: 'regular', ledgerType: 'regular', creditLimit: 0, markupRate: 0, seasonCloses: [], opening: 200, openingDir: 'owed', ts: Date.now() });
+    push('customers', { id: 'ac-cus-173c', name: 'Demo 173 C', phone: '0300-0000013', village: '173/TDA', accType: 'regular', ledgerType: 'regular', creditLimit: 0, markupRate: 0, seasonCloses: [], opening: 50, openingDir: 'owed', ts: Date.now() });
+    push('customers', { id: 'ac-cus-a173', name: 'Demo A173', phone: '0300-0000014', village: 'A173TDA', accType: 'regular', ledgerType: 'regular', creditLimit: 0, markupRate: 0, seasonCloses: [], opening: 10, openingDir: 'owed', ts: Date.now() });
+    push('customers', { id: 'ac-cus-173bare', name: 'Demo 173 Bare', phone: '0300-0000015', village: '173', accType: 'regular', ledgerType: 'regular', creditLimit: 0, markupRate: 0, seasonCloses: [], opening: 10, openingDir: 'owed', ts: Date.now() });
+    ev('ac_areaSort="amount"; ac_areaFilter="all"; ac_areaType="all"; ac_areaQ=""; ac_areaZero=false;');
+    const alFix = ev('ac_areaLedgerData()');
+    const g173 = alFix.groups.find(g => g.key === '173tda');
+    ok('grouping: 3 spellings of 173 collapse to one 173tda group (350)', !!g173 && g173.rows.length === 3 && g173.total === 350, g173 && ('rows=' + g173.rows.length + ' total=' + g173.total));
+    ok('grouping: label is the most common raw spelling (173/TDA)', !!g173 && g173.area === '173/TDA', g173 && g173.area);
+    ok('grouping: A173 stays a separate group', alFix.groups.some(g => g.key === 'a173tda' && g.rows.length === 1));
+    ok('grouping: bare 173 stays a separate group', alFix.groups.some(g => g.key === '173' && g.rows.length === 1));
+    ev('ac_prTab="recv"; ac_prAccType="all"; ac_prLedgerType="all"; ac_prArea="173tda"; ac_prQ="";');
+    const prFix = ev('ac_payRecvData()');
+    ok('pay/recv area filter by key 173tda: 3 rows, total 350', prFix.rows.length === 3 && prFix.total === 350, 'rows=' + prFix.rows.length + ' total=' + prFix.total);
+    ev('ac_prArea="all"; ac_areaFilter="all";');
+
     // ---------- views render ----------
     window.go('accounting');
     await wait(300);
@@ -321,7 +510,7 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     await wait(300);
     ok('dashboard shows cheque alert banner (CHQ-001 cleared, none pending — banner hidden)',
       doc.getElementById('view-body').innerHTML.indexOf('Cheques Due') < 0);
-    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-006', 100, D0, D1);
+    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-006', 100, D2, D1);
     window.go('dashboard');
     await wait(300);
     ok('dashboard shows cheque alert banner when overdue exists',
@@ -339,11 +528,11 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     ok('print cheque register writes print-area', doc.getElementById('print-area').innerHTML.indexOf('CHEQUE REGISTER') >= 0);
 
     // ---------- staff cannot see accounting ----------
+    ev(`Users.createUser({username:'staff1', name:'Staff One', password:'000000', role:'staff'})`);
     window.logout();
     await wait(300);
-    doc.getElementById('login-name').value = 'Shop Owner';
-    window.loginTab('staff');
-    doc.getElementById('login-pin').value = '0000';
+    doc.getElementById('login-user').value = 'staff1';
+    doc.getElementById('login-pass').value = '000000';
     window.doLogin();
     await wait(400);
     ok('staff login ok', ev('session && session.role') === 'staff');
@@ -353,9 +542,8 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     ok('staff go(accounting) redirects to dashboard', ev('currentView') === 'dashboard');
     window.logout();
     await wait(300);
-    doc.getElementById('login-name').value = 'Shop Owner';
-    window.loginTab('admin');
-    doc.getElementById('login-pin').value = '1234';
+    doc.getElementById('login-user').value = 'admin';
+    doc.getElementById('login-pass').value = '1234';
     window.doLogin();
     await wait(400);
     ok('admin login restores Accounting nav', !!doc.getElementById('nav-accounting'));

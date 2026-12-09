@@ -54,6 +54,9 @@ const monthStart = today.slice(0, 8) + '01';
     ok('ux module loaded (ux_loadDemoData exists)', typeof window.ux_loadDemoData === 'function');
     ok('ux module loaded (ux_applyTheme exists)', typeof window.ux_applyTheme === 'function');
 
+    // Wave-2 M-G7: theme/demo/wipe are billing-gated — the suite tests a LICENSED shop
+    window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()}; saveDB();`);
+
     // log in as admin (WS3 username+password login — the PIN-era
     // login-name/login-pin fields no longer exist in pos-base.html)
     window.eval(`Users.createFirstAdmin('1234')`);

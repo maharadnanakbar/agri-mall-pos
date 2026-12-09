@@ -16,20 +16,78 @@ fn safe_name(name: &str) -> String {
         .collect()
 }
 
+/// Write `content` to `path` atomically: temp file in the same directory,
+/// then rename (atomic on the same filesystem). A crash or power loss
+/// mid-write leaves either the old file or the new one — never a
+/// truncated file.
+fn write_atomic(path: &PathBuf, content: &str) -> Result<(), String> {
+    let tmp_name = format!(
+        ".{}-tmp-{}-{}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("tmp"),
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    );
+    let tmp = path.with_file_name(tmp_name);
+    if let Err(e) = fs::write(&tmp, content) {
+        return Err(e.to_string());
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    Ok(())
+}
+
+/// If `filename` already exists in `dir`, return a free sibling name with a
+/// counter suffix (`name-2.json`, `name-3.json`, ...). Backup filenames are
+/// second-resolution, so two backups in the same second must not overwrite
+/// each other.
+fn unique_backup_path(dir: &PathBuf, filename: &str) -> PathBuf {
+    let first = dir.join(safe_name(filename));
+    if !first.exists() {
+        return first;
+    }
+    let stem = first
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("backup")
+        .to_string();
+    let ext = first
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|e| format!(".{}", e))
+        .unwrap_or_default();
+    let mut i = 2;
+    loop {
+        let cand = dir.join(format!("{}-{}{}", stem, i, ext));
+        if !cand.exists() {
+            return cand;
+        }
+        i += 1;
+    }
+}
+
 /// Write a timestamped backup JSON into Documents/Agri Mall POS/backups/,
-/// keeping only the newest 30. Returns the full path.
+/// keeping only the newest 30. The write is atomic (temp file + rename)
+/// and the name gets a -2/-3 counter suffix when it already exists, so two
+/// backups in the same second never overwrite each other.
+/// Returns the full path.
 #[tauri::command]
 fn save_backup(app: AppHandle, filename: String, content: String) -> Result<String, String> {
     let dir = backups_dir(&app)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(safe_name(&filename));
-    fs::write(&path, content).map_err(|e| e.to_string())?;
-    // rotation: keep newest 30 .json files
+    let path = unique_backup_path(&dir, &filename);
+    write_atomic(&path, &content)?;
+    // rotation: keep newest 30 backup files (backup-pattern names only —
+    // the folder may hold the user's unrelated files)
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
         .map_err(|e| e.to_string())?
         .filter_map(|e| e.ok())
         .map(|e| e.path())
-        .filter(|p| p.extension().map(|x| x == "json").unwrap_or(false))
+        .filter(|p| is_backup_file(p))
         .collect();
     files.sort();
     while files.len() > 30 {
@@ -40,7 +98,8 @@ fn save_backup(app: AppHandle, filename: String, content: String) -> Result<Stri
 }
 
 /// True only for backup files this app writes:
-/// `AgriMallPOS-backup-YYYYMMDD-HHMM.json` (backupNow) and
+/// `AgriMallPOS-backup-YYYYMMDD-HHMMSS.json` (backupNow; `-2`, `-3`, ...
+/// suffix when the name already exists) and
 /// `AgriMallPOS-drive-backup-YYYYMMDD-HHMM.json` (Drive copy).
 /// Rotation must only ever delete these — never the user's unrelated
 /// JSON files in a shared folder (e.g. their Google Drive folder).
@@ -60,8 +119,8 @@ fn is_backup_file(p: &PathBuf) -> bool {
 fn save_backup_to_dir(app: AppHandle, dir: String, filename: String, content: String) -> Result<String, String> {
     let dir = PathBuf::from(dir);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(safe_name(&filename));
-    fs::write(&path, content).map_err(|e| e.to_string())?;
+    let path = unique_backup_path(&dir, &filename);
+    write_atomic(&path, &content)?;
     // rotation: keep newest 30 backup files (backup-pattern names only —
     // the folder may hold the user's unrelated files)
     let mut files: Vec<PathBuf> = fs::read_dir(&dir)
@@ -93,7 +152,7 @@ fn save_text_file(app: AppHandle, filename: String, content: String) -> Result<S
                 .as_path()
                 .ok_or_else(|| "no path".to_string())?
                 .to_path_buf();
-            fs::write(&path, content).map_err(|e| e.to_string())?;
+            write_atomic(&path, &content)?;
             Ok(path.to_string_lossy().to_string())
         }
         None => Err("cancelled".to_string()),
@@ -132,7 +191,7 @@ fn save_local_db(app: AppHandle, content: String) -> Result<String, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join("agrimall-pos-local.json");
-    fs::write(&path, content).map_err(|e| e.to_string())?;
+    write_atomic(&path, &content)?;
     Ok(path.to_string_lossy().to_string())
 }
 

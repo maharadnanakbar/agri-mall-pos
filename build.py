@@ -30,6 +30,13 @@ DASH_CARDS = [
 ]
 
 HEAD_INJECT = """
+<script>
+/* M-S14: pre-boot localStorage savedAt — loadDB() boot par saveDB() se
+   DB.savedAt=now stamp kar deta hai, is liye bridge chalne tak asal value
+   khatam ho chuki hoti hai. bootLocalLoad disk copy ka faisla IS value se
+   karta hai. Key "agrimall_pos_v1" pos-base.html ke LS_KEY se match kare. */
+try{window.__preBootSavedAt=(function(){try{var r=localStorage.getItem("agrimall_pos_v1");if(!r)return 0;var d=JSON.parse(r);return Number((d&&d.savedAt)||0);}catch(e){return 0;}})();}catch(e){window.__preBootSavedAt=0;}
+</script>
 <link rel="stylesheet" href="css/app.css">
 <style>
 /* ===== Bundled Urdu fonts (offline) ===== */
@@ -221,7 +228,7 @@ function updateMaxIcon(){
   invoke('win_is_maximized').then(function(m){ b.textContent = m ? '❐' : '▢'; }).catch(function(){});
 }
 document.addEventListener('dblclick', function(e){
-  var tb = e.target.closest && e.target.closest('.dtb');
+  var tb = e.target.closest && e.target.closest('#topbar');
   if(tb && !e.target.closest('button') && !e.target.closest('input')) window.tauriMaxToggle();
 });
 /* --- Live DB persistence to disk (Fix: restart par sales ghaib) --- */
@@ -243,8 +250,29 @@ function bootLocalLoad(){
     if(!t) return;
     try{
       var d = JSON.parse(t);
-      if(d && d.settings && Number(d.savedAt||0) > Number((DB&&DB.savedAt)||0)){
-        DB = d;
+      /* M-S14: disk copy sirf tab jeet-ti hai jab wo PRE-BOOT localStorage se
+         nayi ho. Post-boot DB.savedAt hamesha now hota hai (loadDB ke aakhir
+         mein saveDB() stamp karta hai), is liye us se compare karna disk ko
+         kabhi jeetne nahi deta. __preBootSavedAt <head> wali script ne
+         loadDB() chalne se pehle capture kiya tha. */
+      var preBoot = Number(window.__preBootSavedAt||0);
+      if(d && d.settings && Number(d.savedAt||0) > preBoot){
+        if(typeof mergeSheetDB==='function'){
+          /* Replace nahi, MERGE — mergeSheetDB id-union hai
+             (ts-newest-wins, tombstones dono taraf), is liye pehle ~1.2s
+             mein bani hui records zaya nahi hongi. */
+          var _prevLastSheetAt = (DB.settings && DB.settings.lastSheetAt) || null;
+          mergeSheetDB(d, Number(d.savedAt||0));
+          /* mergeSheetDB sheet-merge hai — lastSheetAt us ka hai, disk
+             merge ka nahi; ghalat "Aakhri sync" aur hadLocal=false se
+             bachne ke liye wapas lo (taake restore hui records sheet par
+             push ho jayen). DB.savedAt jaan-boojh kar disk wali rehne do:
+             wo batata hai ke data kitna purana hai, warna custom-mode
+             sheetPull ka savedAt gate doosre device ka naya data rok dega. */
+          if(DB.settings) DB.settings.lastSheetAt = _prevLastSheetAt;
+        } else {
+          DB = d;
+        }
         if(typeof migrateDB==='function') migrateDB();
         if(typeof dedupeInvoiceNos==='function') dedupeInvoiceNos();
         if(typeof dedupeReceiptNos==='function') dedupeReceiptNos();
@@ -278,7 +306,7 @@ try{
   var _buildNav_orig = buildNav;
   buildNav = function(){
     _buildNav_orig();
-    var hints = {dashboard:'F1',sales:'F3',payments:'F4',inventory:'F5',purchases:'F6',suppliers:'F7',reports:'F8',settings:'F9',accounts:'F10',recovery:'F11'};
+    var hints = {dashboard:'F1',newsale:'F2',sales:'F3',payments:'F4',inventory:'F5',purchases:'F6',suppliers:'F7',reports:'F8',settings:'F9',accounts:'F10',recovery:'F11'};
     Object.keys(hints).forEach(function(v){
       var el = document.getElementById('nav-'+v);
       if(el && !el.querySelector('.kbd-hint')) el.insertAdjacentHTML('beforeend','<span class="kbd-hint">'+hints[v]+'</span>');
@@ -298,14 +326,14 @@ window.gSearch = function(q){
   try{
     var prods = (DB.products||[]).filter(function(p){ return ((p.name||'')+' '+(p.sku||'')).toLowerCase().indexOf(q)>=0; }).slice(0,6)
       .map(function(p){ return {t:'product',id:p.id,a:esc(p.name||''),b:'Stock: '+fmtNum(p.stock||0)+' '+(p.unit||'')}; });
-    var sales = (DB.sales||[]).filter(function(s){ return ((s.no||'')+' '+(s.customer||'')).toLowerCase().indexOf(q)>=0; }).slice(0,6)
-      .map(function(s){ return {t:'sale',id:s.id,a:esc(s.no||''),b:esc(s.customer||'')+' — Rs '+fmtNum(s.total||0)}; });
+    var sales = (DB.sales||[]).filter(function(s){ return ((s.no||'')+' '+(s.customerName||'')).toLowerCase().indexOf(q)>=0; }).slice(0,6)
+      .map(function(s){ return {t:'sale',id:s.id,a:esc(s.no||''),b:esc(s.customerName||'')+' — Rs '+fmtNum(s.total||0)}; });
     var custs = (DB.customers||[]).filter(function(c){ return ((c.name||'')+' '+(c.phone||'')).toLowerCase().indexOf(q)>=0; }).slice(0,6)
       .map(function(c){ return {t:'customer',id:c.id,a:esc(c.name||''),b:esc(c.phone||'')}; });
     var sups = (DB.suppliers||[]).filter(function(s2){ return (s2.name||'').toLowerCase().indexOf(q)>=0; }).slice(0,6)
       .map(function(s2){ return {t:'supplier',id:s2.id,a:esc(s2.name||''),b:esc(s2.phone||'')}; });
-    var pays = (DB.payments||[]).filter(function(p2){ return ((p2.no||'')+' '+(p2.note||'')+' '+(p2.customer||'')).toLowerCase().indexOf(q)>=0; }).slice(0,6)
-      .map(function(p2){ return {t:'payment',id:p2.id,a:esc(p2.no||('Rs '+fmtNum(p2.amount||0))),b:esc(p2.customer||p2.note||'')}; });
+    var pays = (DB.payments||[]).filter(function(p2){ return ((p2.no||'')+' '+(p2.notes||'')+' '+(p2.accountName||'')).toLowerCase().indexOf(q)>=0; }).slice(0,6)
+      .map(function(p2){ return {t:'payment',id:p2.id,a:esc(p2.no||('Rs '+fmtNum(p2.amount||0))),b:esc(p2.accountName||p2.notes||'')}; });
     out = grp('Products',prods,'📦')+grp('Sales',sales,'🧾')+grp('Customers',custs,'👤')+grp('Suppliers',sups,'🏭')+grp('Payments',pays,'💰');
   }catch(e){}
   box.innerHTML = out || '<div class="gs-empty">Kuch nahi mila — koi aur lafz likhein.</div>';
@@ -454,7 +482,7 @@ window.printThermalSale = function(id){
       return '<div>'+(i+1)+'. '+esc(it.name||'')+'<br>&nbsp;&nbsp;'+fmtNum(it.qty||0)+' '+(it.unit||'')+' x '+fmtNum(it.rate||0)+' = <b>'+fmtNum(it.amount||0)+'</b></div>';
     }).join('');
     var body = '<div class="receipt w80"><h2>'+esc(sh.shopName||'Agri Mall POS')+'</h2>'
-      + '<div class="c">'+esc(sh.address||'')+'<br>'+esc(sh.phone||'')+'</div>'
+      + '<div class="c">'+esc(sh.address||'')+'<br>'+esc(sh.phones||'')+'</div>'
       + '<div>--------------------------------</div>'
       + '<div>Bill: <b>'+esc(s.no||'')+'</b> | '+fmtDate(s.date)+'</div>'
       + '<div>Customer: '+esc(s.customerName||s.customer||'Walk-in')+'</div>'
@@ -572,7 +600,6 @@ try{
   };
 }catch(e){}
 /* --- Keyboard shortcuts (F1 se start, pooray app mein) --- */
-var VIEW_KEYS = {'1':'dashboard','2':'sales','3':'payments','4':'inventory','5':'purchases','6':'suppliers','7':'reports','8':'settings','9':'accounts'};
 var FKEY_VIEWS = {'F1':'dashboard','F2':'newsale','F3':'sales','F4':'payments','F5':'inventory','F6':'purchases','F7':'suppliers','F8':'reports','F9':'settings','F10':'accounts','F11':'recovery'};
 document.addEventListener('keydown', function(e){
   var tag = (e.target && e.target.tagName || '').toLowerCase();
@@ -582,7 +609,6 @@ document.addEventListener('keydown', function(e){
   var fk = (e.key||'').toUpperCase();
   if(FKEY_VIEWS[fk]){ e.preventDefault(); try{go(FKEY_VIEWS[fk]);}catch(x){} return; }
   if(fk==='F12'){ e.preventDefault(); if(typeof sheetSyncNow==='function'){ try{sheetSyncNow();}catch(x){} } return; }
-  if(e.altKey && VIEW_KEYS[e.key]){ e.preventDefault(); try{go(VIEW_KEYS[e.key]);}catch(x){} return; }
   /* --- poori sale ka keyboard flow (newsale view) --- */
   try{
     if(typeof currentView!=='undefined' && currentView==='newsale'){
@@ -596,14 +622,23 @@ document.addEventListener('keydown', function(e){
   if(typing) return;
   if(e.altKey && (e.key||'').toLowerCase()==='h'){ e.preventDefault(); if(typeof toggleAmt==='function'){ try{toggleAmt();}catch(x){} } return; }
   if(e.ctrlKey && (e.key||'').toLowerCase()==='s'){ e.preventDefault(); try{saveDB(); toast('Saved ✓','ok');}catch(x){} }
-  else if(e.ctrlKey && (e.key||'').toLowerCase()==='p'){ e.preventDefault(); try{window.print();}catch(x){} }
+  /* Ctrl+P hata diya (M-U: stale print) — #print-area mein aakhri document
+     ya khaali page hota hai, aur koi view "current document" nahi batata;
+     is liye Ctrl+P ab browser/WebView ke default print par chhor diya hai. */
 });
 setInterval(updateMaxIcon, 4000);
 /* --- Backup via Tauri fs (replaces download for .json backups) --- */
 window.tauriBackupNow = function(fname, auto){
+  /* Backup filename minute-resolution hai (YYYYMMDD-HHMM) — aik hi minute
+     mein do backup aik dosray ko overwrite kar dete. Seconds jor do
+     (Rust side pehle se mojood naam par -2/-3 counter lagata hai). */
+  try{
+    var _bd = new Date(), _bp = function(n){ return String(n).padStart(2,"0"); };
+    fname = String(fname||"").replace(/-(\\d{8})-(\\d{4})\\.json$/, "-$1-$2"+_bp(_bd.getSeconds())+".json");
+  }catch(e){}
   invoke('save_backup',{filename:fname, content:JSON.stringify(backupPayload())}).then(function(path){
     try{
-      DB.settings.lastBackupAt = Date.now(); saveDB(); log("Backup taken"+(auto?" (auto)":""), path);
+      DB.settings.lastBackupAt = Date.now(); log("Backup taken"+(auto?" (auto)":""), path); saveDB();
       if(!auto) toast("Backup saved: "+path, "ok");
       checkBackupBanner(); updateStatusBar();
       if(typeof ux_maybeDriveBackup==="function"){ try{ ux_maybeDriveBackup(auto); }catch(e){} }
@@ -715,7 +750,7 @@ function dashSettingsHTML(){
     ['F9','Settings'],['F10','Accounts (Khata)'],['F11','Recovery'],['F12','Sheet se sync'],
     ['Ctrl+K','Search kholein (sale/client/product)'],['↑↓+Enter','Search mein select'],
     ['Alt+H','Amounts chhupayein/dikhayein'],['Tab','Agla button/field'],['Enter','Daba hua button'],
-    ['Ctrl+S','Data save karein'],['Ctrl+P','Print'],['Esc','Popup band karein'],
+    ['Ctrl+S','Data save karein'],['Esc','Popup band karein'],
     ['1-4','Sale mein: Cash/Bank/Credit/Split'],['Ctrl+Enter','Sale save karein']
   ].map(function(k){ return '<div class="dset-key"><kbd>'+k[0]+'</kbd><span>'+k[1]+'</span></div>'; }).join('');
   return '<div class="card dset-card" id="dash-settings-card">'
@@ -734,6 +769,8 @@ function dashSettingsHTML(){
     +'</div>';
 }
 window.saveDashSettings = function(){
+  if(!usr_require("settings")) return;
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   try{
     DB.settings = DB.settings||{};
     var h = {};
@@ -819,11 +856,11 @@ def main():
     html = html.replace(old_recent,
         'const recent = DB.sales.slice().sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.no||"").localeCompare(a.no||""))).slice(0,((DB.settings&&DB.settings.dashRecentCount)||8));', 1)
 
-    # 5c. low-stock threshold default
-    old_low = "const low = DB.products.filter(p=>(Number(p.stock)||0) <= (Number(p.alertQty)||0));"
+    # 5c. low-stock threshold default (Sale OFF products never count as low stock)
+    old_low = "const low = DB.products.filter(p=>p.active!==false && (Number(p.stock)||0) <= (Number(p.alertQty)||0));"
     assert old_low in html, "low line not found"
     html = html.replace(old_low,
-        "const low = DB.products.filter(p=>(Number(p.stock)||0) <= (Number(p.alertQty)||((DB.settings&&DB.settings.dashLowThreshold)||0)));", 1)
+        "const low = DB.products.filter(p=>p.active!==false && (Number(p.stock)||0) <= (Number(p.alertQty)||((DB.settings&&DB.settings.dashLowThreshold)||0)));", 1)
 
     # (5d removed — card visibility is handled at runtime by label matching in the
     # bridge; build-time tagging proved fragile across views sharing .stat cards)

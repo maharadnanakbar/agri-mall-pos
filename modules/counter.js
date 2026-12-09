@@ -33,11 +33,29 @@ var ctr_promiseQ = "";         // promises view search text
 var ctr_creditApproval = null; // {key, at} — one-shot admin override for credit limit
 var ctr_creditPendingPrint = false;
 
+/* M-G5 (v1.3.1): counter audit-field writes are gated. ctr_gate() is the
+   single choke point — real session + active licence (billing) + the
+   permission the surrounding view uses ("books": rechecking, promises,
+   khata tally/notes/marks are all books/ledger work). Every mutating
+   ctr_* function below calls it first, then usr_lockCheck() on its target
+   record. Returns true only when the action may proceed. */
+function ctr_sessionOk(){
+  return !!(typeof session !== "undefined" && session);
+}
+function ctr_gate(){
+  if(!ctr_sessionOk()){ toast("Pehle login karein.", "err"); return false; }
+  if(typeof License !== "undefined" && !License.requireBilling()) return false;
+  if(typeof usr_require === "function" && !usr_require("books")) return false;
+  return true;
+}
 function ctr_who(){
   try{
     if(typeof session !== "undefined" && session) return (session.name||"") + " (" + (session.role||"") + ")";
   }catch(e){}
-  return "system";
+  /* v1.3.1 (M-G5): NO "system" fallback — an audit field must name a real
+     logged-in user. Callers gate on ctr_sessionOk()/ctr_gate() first, so a
+     blank here means the action was already refused. */
+  return "";
 }
 function ctr_q(id){ return String(id==null?"":id).replace(/'/g, ""); }
 function ctr_col(kind){
@@ -95,21 +113,25 @@ function ctr_injectCss(){
    the integrator wires (vSales, vPayments, vPurchases, vTempLedger,
    khata ledgers, viewSaleModal) — see INTEGRATION.md §4. */
 function ctr_setMark(kind, id, reason){
+  if(!ctr_gate()) return false;
   const r = ctr_findRec(kind, id); if(!r) return false;
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(r, ctr_kindLabel(kind))) return false;
   r.marked = true; r.markedReason = String(reason||"").trim();
   r.markedAt = Date.now(); r.markedBy = ctr_who(); ctr_touch(r);
   log("Entry marked", ctr_kindLabel(kind) + " " + (r.no||r.date||id) + (r.markedReason ? " — " + r.markedReason : ""));
   saveDB(); return true;
 }
 function ctr_clearMark(kind, id){
+  if(!ctr_gate()) return false;
   const r = ctr_findRec(kind, id); if(!r) return false;
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(r, ctr_kindLabel(kind))) return false;
   r.marked = false; r.markedReason = ""; r.markedAt = 0; r.markedBy = ""; ctr_touch(r);
   log("Entry unmarked", ctr_kindLabel(kind) + " " + (r.no||r.date||id));
   saveDB(); return true;
 }
 function ctr_toggleMark(kind, id){
   const r = ctr_findRec(kind, id); if(!r){ toast("Entry nahi mili.", "err"); return; }
-  if(r.marked){ ctr_clearMark(kind, id); render(); toast("Mark hata diya.", "ok"); return; }
+  if(r.marked){ if(ctr_clearMark(kind, id)){ render(); toast("Mark hata diya.", "ok"); } return; }
   ctr_markModal(kind, id);
 }
 function ctr_markModal(kind, id){
@@ -123,7 +145,7 @@ function ctr_markModal(kind, id){
 }
 function ctr_doMark(kind, id){
   const el = document.getElementById("ctr-mark-reason");
-  ctr_setMark(kind, id, el ? el.value : "");
+  if(!ctr_setMark(kind, id, el ? el.value : "")) return; // gated: modal stays open, gate already toasted
   closeModal(); render(); toast("Entry mark ho gayi.", "ok");
 }
 /* Row attribute for list templates: <tr'+ctr_markRowAttr(rec)+'> */
@@ -149,7 +171,9 @@ function ctr_markedCount(){
    note (string), noteAt (ms), noteBy (string). Shown under the entry in
    khata ledgers and list views (integrator wires ctr_noteLine). */
 function ctr_setNote(kind, id, text){
+  if(!ctr_gate()) return false;
   const r = ctr_findRec(kind, id); if(!r) return false;
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(r, ctr_kindLabel(kind))) return false;
   r.note = String(text||"").trim();
   r.noteAt = r.note ? Date.now() : 0; r.noteBy = r.note ? ctr_who() : "";
   ctr_touch(r);
@@ -168,11 +192,11 @@ function ctr_noteModal(kind, id){
 }
 function ctr_doNote(kind, id){
   const el = document.getElementById("ctr-note-text");
-  ctr_setNote(kind, id, el ? el.value : "");
+  if(!ctr_setNote(kind, id, el ? el.value : "")) return;
   closeModal(); render(); toast("Note save ho gaya.", "ok");
 }
 function ctr_doNoteClear(kind, id){
-  ctr_setNote(kind, id, "");
+  if(!ctr_setNote(kind, id, "")) return;
   closeModal(); render(); toast("Note delete ho gaya.", "ok");
 }
 function ctr_noteLine(rec){
@@ -299,7 +323,9 @@ function ctr_promiseAlertCard(){
 /* Promise follow-up done — ack is tied to the promise date, so a NEW
    promise date re-opens the follow-up automatically. */
 function ctr_ackPromise(cid){
+  if(!ctr_gate()) return;
   const c = custById(cid); if(!c) return;
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(c, "account")) return;
   c.promiseAckAt = Date.now(); c.promiseAckFor = c.promiseDate || ""; c.promiseAckBy = ctr_who();
   ctr_touch(c); log("Promise follow-up done", c.name + " — " + fmt(custBalance(c)));
   saveDB(); render(); toast("Follow-up done mark kar diya.", "ok");
@@ -359,7 +385,9 @@ function ctr_recheckItems(){
 function ctr_verify(kind, id){
   if(kind === "promise"){ ctr_ackPromise(id); return; }
   if(kind === "expiry"){ ctr_ackExpiry(id); return; }
+  if(!ctr_gate()) return;
   const r = ctr_findRec(kind, id); if(!r){ toast("Entry nahi mili.", "err"); return; }
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(r, ctr_kindLabel(kind))) return;
   if(r.checked){
     r.checked = false; r.checkedBy = ""; r.checkedAt = 0;
     log("Recheck undo", ctr_kindLabel(kind) + " " + (r.no || r.date || id));
@@ -370,24 +398,35 @@ function ctr_verify(kind, id){
   ctr_touch(r); saveDB(); render();
 }
 function ctr_ackExpiry(key){
+  if(!ctr_gate()) return;
   const parts = String(key || "").split("|"); if(parts.length < 2) return;
   const p = prodById(parts[0]); if(!p) return;
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(p, "product")) return;
   const b = (p.batches || []).find(x => String(x.id) === String(parts[1])); if(!b) return;
   b.expAckAt = Date.now(); b.expAckBy = ctr_who();
   ctr_touch(p); log("Expiry acknowledged", p.name + " — batch " + (b.batchNo || ""));
   saveDB(); render(); toast("Expiry acknowledge kar di.", "ok");
 }
 function ctr_verifyAll(){
+  if(!ctr_gate()) return;
   const items = ctr_recheckItems().filter(it => !it.checked);
   if(!items.length){ toast("Verify karne ke liye kuch baqi nahi.", ""); return; }
   if(!confirm(items.length + " entries ek saath verify kar dein?")) return;
+  let skipped = 0; // locked records are skipped, never force-verified
+  const lockOk = (rec, what) => {
+    // Silent check (usr_isLocked) so a bulk run with several locked records
+    // does not spam one toast per record — the summary toast reports the count.
+    if(typeof usr_isLocked === "function"){ if(!usr_isLocked(rec)) return true; skipped++; return false; }
+    if(typeof usr_lockCheck === "function" && !usr_lockCheck(rec, what)){ skipped++; return false; }
+    return true;
+  };
   items.forEach(it => {
-    if(it.kind === "promise"){ const c = custById(it.id); if(c){ c.promiseAckAt = Date.now(); c.promiseAckFor = c.promiseDate || ""; c.promiseAckBy = ctr_who(); ctr_touch(c); } }
-    else if(it.kind === "expiry"){ const parts = String(it.id).split("|"); const p = prodById(parts[0]); const b = p && (p.batches || []).find(x => String(x.id) === String(parts[1])); if(b){ b.expAckAt = Date.now(); b.expAckBy = ctr_who(); ctr_touch(p); } }
-    else { const r = ctr_findRec(it.kind, it.id); if(r){ r.checked = true; r.checkedBy = ctr_who(); r.checkedAt = Date.now(); ctr_touch(r); } }
+    if(it.kind === "promise"){ const c = custById(it.id); if(c && lockOk(c, "account")){ c.promiseAckAt = Date.now(); c.promiseAckFor = c.promiseDate || ""; c.promiseAckBy = ctr_who(); ctr_touch(c); } }
+    else if(it.kind === "expiry"){ const parts = String(it.id).split("|"); const p = prodById(parts[0]); const b = p && (p.batches || []).find(x => String(x.id) === String(parts[1])); if(b && lockOk(p, "product")){ b.expAckAt = Date.now(); b.expAckBy = ctr_who(); ctr_touch(p); } }
+    else { const r = ctr_findRec(it.kind, it.id); if(r && lockOk(r, ctr_kindLabel(it.kind))){ r.checked = true; r.checkedBy = ctr_who(); r.checkedAt = Date.now(); ctr_touch(r); } }
   });
-  log("Rechecking: sab verify", items.length + " entries");
-  saveDB(); render(); toast(items.length + " entries verify ho gayin.", "ok");
+  log("Rechecking: sab verify", items.length + " entries" + (skipped ? " (" + skipped + " locked — skip ki gayin)" : ""));
+  saveDB(); render(); toast(items.length + " entries verify ho gayin." + (skipped ? " " + skipped + " locked entries skip ki gayin." : ""), "ok");
 }
 function ctr_openRecheck(kind, id){
   try{
@@ -518,7 +557,9 @@ function ctr_applyLastRate(i, rate){
    lastTallyBy. lastLedgerDate printStatement / printSupplierStatement se
    auto-set hota hai (INTEGRATION.md §4.8); lastTallyDate Tally Confirm se. */
 function ctr_setLedgerDate(kind, id){
+  if(!ctr_gate()) return false;
   const r = ctr_findRec(kind, id); if(!r) return false;
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(r, "account")) return false;
   r.lastLedgerDate = todayStr(); ctr_touch(r); saveDB(); return true;
 }
 function ctr_tallyModal(kind, id){
@@ -536,7 +577,9 @@ function ctr_tallyModal(kind, id){
     '<button class="btn btn-green" onclick="ctr_doTally(\'' + kind + '\',\'' + ctr_q(id) + '\')">✓ Tally Confirm</button>');
 }
 function ctr_doTally(kind, id){
+  if(!ctr_gate()){ closeModal(); return; }
   const r = ctr_findRec(kind, id); if(!r){ closeModal(); return; }
+  if(typeof usr_lockCheck === "function" && !usr_lockCheck(r, "account")){ closeModal(); return; }
   r.lastTallyDate = todayStr(); r.lastTallyBy = ctr_who(); ctr_touch(r);
   log("Tally confirmed", ctr_kindLabel(kind) + " " + r.name);
   saveDB(); closeModal(); render(); toast("Tally confirm ho gayi: " + fmtDate(todayStr()), "ok");
@@ -613,6 +656,10 @@ function ctr_showCreditWarning(cc, doPrint){
     (isAdmin() ? '<button class="btn btn-red" onclick="ctr_confirmCreditOverride()">Phir bhi sale karein (Admin override)</button>' : ""));
 }
 function ctr_confirmCreditOverride(){
+  /* Billing FIRST (v1.3.1): minting the approval before the billing check
+     left a live 5-minute approval behind when saveSale then refused the
+     sale on an expired licence. A blocked sale must never create one. */
+  if(typeof License !== "undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin override kar sakta hai.", "err"); return; }
   ctr_creditApproval = { key: ctr_creditKey(), at: Date.now() };
   log("Credit limit override (Admin)", (draft && draft.customerName ? draft.customerName : "") + " — limit cross karke sale");
@@ -678,6 +725,7 @@ function ctr_bulkEditModal(){
     '<button class="btn btn-green" onclick="ctr_bulkSave()">Save — ' + n + ' accounts update karein</button>');
 }
 function ctr_bulkSave(){
+  if(typeof License !== "undefined" && !License.requireBilling()) return; // D3 (v1.3.1): billing gate — was books-perm only
   if(!usr_require("books")) return;
   const ids = Object.keys(ctr_bulkSel).filter(k => ctr_bulkSel[k]);
   if(!ids.length){ closeModal(); return; }

@@ -1,9 +1,12 @@
 /* WS4 Counter module tests — jsdom, in test-frontend.js style.
    Run from saas-app/:  node modules/counter.test.js
    Loads the BUILT src/index.html when the module is already inlined there;
-   otherwise loads pos-base.html and evals modules/counter.js into the page,
-   so the suite runs BOTH pre- and post-integration. Checks that need an
-   integrator edit (surgical edits in counter.INTEGRATION.md) report SKIP
+   otherwise loads pos-base.html — and ALWAYS evals modules/counter.js on
+   top, so the suite tests the module source itself (the built file's
+   inlined copy lags until the integrator re-inlines after a fix).
+   Surgical-edit checks below still read the built file's functions via
+   fnSrc, so integration coverage is unchanged.
+   Checks that need an integrator edit (surgical edits in counter.INTEGRATION.md) report SKIP
    until that edit lands; pure module-logic checks always run.
    All fixtures use obviously fake names. No real shop data. */
 const fs = require('fs');
@@ -50,7 +53,7 @@ const TODAY = dstr(0), YEST = dstr(-1), PLUS3 = dstr(3), PLUS10 = dstr(10);
 
 (async () => {
   await wait(2500); // let scripts + login/db init settle
-  if (!integrated) window.eval(moduleJs);
+  window.eval(moduleJs); // test the module source, not a stale inlined copy (see header)
 
   const t = [];
   const ok = (name, cond, extra) => { t.push([(cond ? 'PASS' : 'FAIL') + ' ' + name + (extra ? ' — ' + extra : ''), !!cond]); };
@@ -296,6 +299,53 @@ const TODAY = dstr(0), YEST = dstr(-1), PLUS3 = dstr(3), PLUS10 = dstr(10);
     ok('AUDIT M6 bulk save skips locked accounts', DBget().customers.find(c => c.id === 'cus-demo-c').village !== 'Lock Test Chak');
     ok('AUDIT M6 bulk save still updates unlocked accounts', DBget().customers.find(c => c.id === 'cus-demo-d').village === 'Lock Test Chak');
     window.eval(`DB.customers.find(c=>c.id==='cus-demo-c').locked = false; DB.customers.find(c=>c.id==='cus-demo-c').lockReason = ''; DB.customers.find(c=>c.id==='cus-demo-d').village = 'Demo Chak';`);
+
+    // ---- 8d. AUDIT M-G5 / D3 / credit-override billing-first (v1.3.1) ----
+    // Helpers: expire the licence, then restore the active lifetime licence.
+    const expireLicence = () => window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB', type:'yearly', activatedAt:Date.now(), expiresAt:Date.now()-86400000, status:'active', lastCheck:Date.now()};`);
+    const restoreLicence = () => window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()};`);
+    ok('M-G5 ctr_who names the real session user', window.ctr_who().indexOf('Demo Tester') === 0);
+    window.eval('session = null;');
+    ok('M-G5 ctr_who has no "system" fallback without a session', window.ctr_who() === '');
+    ok('M-G5 setMark refused without a session', window.ctr_setMark('sale', 'sale-demo-yest', 'no session') === false);
+    ok('M-G5 no-session mark leaves the record untouched', DBget().sales.find(s => s.id === 'sale-demo-yest').marked !== true);
+    ok('M-G5 verify refused without a session', (window.ctr_verify('sale', 'sale-demo-today'), DBget().sales.find(s => s.id === 'sale-demo-today').checked === false));
+    window.eval('session = {name:"Demo Tester", role:"admin"};');
+    expireLicence();
+    ok('M-G5 setMark refused on expired licence', window.ctr_setMark('sale', 'sale-demo-yest', 'expired') === false);
+    ok('M-G5 setNote refused on expired licence', window.ctr_setNote('payment', 'pay-demo-1', 'expired') === false);
+    ok('M-G5 verify refused on expired licence', (window.ctr_verify('sale', 'sale-demo-today'), DBget().sales.find(s => s.id === 'sale-demo-today').checked === false));
+    ok('M-G5 ackPromise refused on expired licence', (window.ctr_ackPromise('cus-demo-b'), !DBget().customers.find(c => c.id === 'cus-demo-b').promiseAckAt));
+    ok('M-G5 setLedgerDate refused on expired licence', window.ctr_setLedgerDate('customer', 'cus-demo-a') === false);
+    ok('D3 bulkSave refused on expired licence', (window.eval(`ctr_bulkSel = {'cus-demo-d':true};`), window.ctr_bulkSave(), DBget().customers.find(c => c.id === 'cus-demo-d').village === 'Demo Chak'));
+    ok('credit override mints NO approval on expired licence', (window.ctr_confirmCreditOverride(), window.eval('ctr_creditApproval') === null));
+    restoreLicence();
+    ok('licence restored: setMark works again', window.ctr_setMark('sale', 'sale-demo-yest', 'gate test') === true);
+    window.ctr_clearMark('sale', 'sale-demo-yest');
+    // Staff without the books permission cannot write audit fields.
+    window.eval(`session = {userId:'staff-test', username:'staffx', name:'Staff X', role:'staff', permissions:{sell:true,pay:true,books:false,reports:false,settings:false}, at:Date.now()};`);
+    ok('M-G5 setMark refused for staff without books', window.ctr_setMark('sale', 'sale-demo-yest', 'staff') === false);
+    ok('M-G5 setNote refused for staff without books', window.ctr_setNote('payment', 'pay-demo-1', 'staff') === false);
+    ok('M-G5 ackPromise refused for staff without books', (window.ctr_ackPromise('cus-demo-b'), !DBget().customers.find(c => c.id === 'cus-demo-b').promiseAckAt));
+    window.eval(`session = {name:"Demo Tester", role:"admin"};`);
+    // Locked records refuse audit writes.
+    window.eval(`DB.sales.find(s=>s.id==='sale-demo-yest').locked = true; DB.sales.find(s=>s.id==='sale-demo-yest').lockReason = 'Audit lock';`);
+    ok('M-G5 setMark refused on locked record', window.ctr_setMark('sale', 'sale-demo-yest', 'locked') === false);
+    ok('M-G5 verify refused on locked record', (window.ctr_verify('sale', 'sale-demo-yest'), DBget().sales.find(s => s.id === 'sale-demo-yest').checked !== true));
+    window.eval(`DB.customers.find(c=>c.id==='cus-demo-b').locked = true; DB.customers.find(c=>c.id==='cus-demo-b').lockReason = 'Audit lock';`);
+    ok('M-G5 ackPromise refused on locked customer', (window.ctr_ackPromise('cus-demo-b'), !DBget().customers.find(c => c.id === 'cus-demo-b').promiseAckAt));
+    window.eval(`DB.products.find(p=>p.id==='prd-demo-2').locked = true; DB.products.find(p=>p.id==='prd-demo-2').lockReason = 'Audit lock';`);
+    ok('M-G5 ackExpiry refused on locked product', (window.ctr_ackExpiry('prd-demo-2|bt-demo-2'), !DBget().products.find(p => p.id === 'prd-demo-2').batches.find(b => b.id === 'bt-demo-2').expAckAt));
+    window.eval(`DB.sales.find(s=>s.id==='sale-demo-yest').locked = false; DB.customers.find(c=>c.id==='cus-demo-b').locked = false; DB.products.find(p=>p.id==='prd-demo-2').locked = false;`);
+    // verifyAll: no session verifies nothing; a locked record is skipped, others verify.
+    window.eval('session = null;');
+    window.ctr_verifyAll();
+    ok('M-G5 verifyAll refused without a session', DBget().sales.find(s => s.id === 'sale-demo-today').checked === false);
+    window.eval(`session = {name:"Demo Tester", role:"admin"}; DB.sales.find(s=>s.id==='sale-demo-today').locked = true; DB.sales.find(s=>s.id==='sale-demo-today').lockReason = 'Audit lock';`);
+    window.ctr_verifyAll();
+    ok('M-G5 verifyAll skips the locked record', DBget().sales.find(s => s.id === 'sale-demo-today').checked === false);
+    ok('M-G5 verifyAll still verifies unlocked records', DBget().payments.find(p => p.id === 'pay-demo-1').checked === true);
+    window.eval(`DB.sales.find(s=>s.id==='sale-demo-today').locked = false;`);
 
     // ---- 9. Urdu bill ----
     ok('billLang defaults to en', DBget().settings.billLang === 'en' || window.ctr_isUrduBill() === false);

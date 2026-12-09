@@ -57,12 +57,19 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
   try {
     const doc = window.document;
     ok('page loaded: ' + path.basename(htmlPath), !!DBget());
-    // inline the module if the integrator has not done so yet
-    if (ev('typeof Users === "undefined"')) ev(usersSrc);
+    // Always eval the module file under test OVER any inlined copy, so the
+    // assertions exercise modules/users.js (not a stale inlined copy).
+    ev(usersSrc);
     ok('Users namespace loaded', ev('typeof Users === "object"') && ev('typeof usr_can === "function"'));
+    ok('module under test is v1.3.1 users.js (lockout helpers present)',
+      ev(`typeof Users.recordFailedLogin === "function" && typeof Users.loginLocked === "function" && typeof Users.dedupeUsernames === "function" && typeof Users.isSelf === "function"`));
 
     // ---- fresh-install state (as saveSetup leaves it) ----
-    ev(`DB.settings.setupDone = true; DB.settings.startDate = '2026-11-01';`);
+    // Active-licence fixture: the seed DB has no licence (state "setup",
+    // canBill() false), so the M-G7 billing gates would block every
+    // create/update call. A lifetime licence with a fresh check = active.
+    ev(`DB.settings.setupDone = true; DB.settings.startDate = '2026-11-01'; DB.settings.license = {key:'TEST-KEY', type:'lifetime', lastCheck: Date.now()};`);
+    ok('licence fixture active (billing gates pass)', ev(`typeof License !== "undefined" && License.requireBilling() === true`));
     const admin = ev(`Users.createFirstAdmin('admin1234')`);
     ok('first admin created (username admin)', admin && admin.username === 'admin' && admin.role === 'admin');
     ok('createFirstAdmin is idempotent', ev(`Users.createFirstAdmin('other9999')`) && ev(`DB.users.length`) === 1);
@@ -73,19 +80,40 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('verify: correct password', ev(`Users.verify('admin1234', DB.users[0]) === true`));
     ok('verify: wrong password', ev(`Users.verify('nope1234', DB.users[0]) === false`));
 
-    // ---- user creation validation ----
-    ok('duplicate username rejected', ev(`Users.createUser({username:'ADMIN', name:'Dup', password:'x1234', role:'staff'}, {system:true}).ok === false`));
-    ok('short password rejected', ev(`Users.createUser({username:'u2', name:'Short', password:'ab', role:'staff'}, {system:true}).ok === false`));
-    ok('bad username rejected', ev(`Users.createUser({username:'bad name!', name:'Bad', password:'x1234', role:'staff'}, {system:true}).ok === false`));
-    const staff = ev(`Users.createUser({username:'staff1', name:'Staff One', password:'staff1234', role:'staff', permissions:{sell:true,pay:false,books:true,reports:false,settings:false}}, {system:true})`);
+    // ---- C1: no caller-supplied {system:true} bypass (sys param removed) ----
+    // No admin session yet (session is still null): any create/update must fail.
+    ok('C1 forged {system:true} create fails pre-login (no session)',
+      ev(`Users.createUser({username:'forged', name:'Forged', password:'forged123', role:'admin'}, {system:true}).ok === false`));
+    ok('C1 create fails pre-login without any second arg either',
+      ev(`Users.createUser({username:'forged2', name:'Forged', password:'forged123', role:'admin'}).ok === false`));
+    ok('C1 forged user was NOT created',
+      ev(`!Users.findByUsername('forged') && !Users.findByUsername('forged2')`));
+    // Staff session cannot forge either (even with {system:true}).
+    ev(`session = {userId: DB.users[0].id, username:'admin', name:'Admin', role:'staff', permissions: Users.defaultStaffPerms(), at: Date.now()}`);
+    ok('C1 forged {system:true} create fails as staff',
+      ev(`Users.createUser({username:'forged3', name:'Forged', password:'forged123', role:'admin'}, {system:true}).ok === false`));
+    ok('C1 forged {system:true} update fails as staff',
+      ev(`Users.updateUser(DB.users[0].id, {role:'staff'}, {system:true}).ok === false`));
+    ev(`session = null`);
+
+    // ---- user creation validation (admin session required now) ----
+    const adminSession = `session = {userId: DB.users[0].id, username:'admin', name:'Admin', role:'admin', permissions: Users.allPerms(), at: Date.now()}`;
+    ev(adminSession);
+    ok('duplicate username rejected', ev(`Users.createUser({username:'ADMIN', name:'Dup', password:'x12345', role:'staff'}).ok === false`));
+    ok('duplicate username rejected (case-insensitive, trimmed)',
+      ev(`Users.createUser({username:'  admin  ', name:'Dup', password:'x12345', role:'staff'}).ok === false`));
+    ok('short password rejected', ev(`Users.createUser({username:'u2', name:'Short', password:'ab', role:'staff'}).ok === false`));
+    ok('5-char password rejected (min length is 6)', ev(`Users.createUser({username:'u2', name:'Short', password:'abc12', role:'staff'}).ok === false`));
+    ok('6-char password accepted', ev(`Users.createUser({username:'user6', name:'Six Chars', password:'abc123', role:'staff'}).ok === true`));
+    ok('bad username rejected', ev(`Users.createUser({username:'bad name!', name:'Bad', password:'x12345', role:'staff'}).ok === false`));
+    const staff = ev(`Users.createUser({username:'staff1', name:'Staff One', password:'staff1234', role:'staff', permissions:{sell:true,pay:false,books:true,reports:false,settings:false}})`);
     ok('staff user created with given permissions', staff.ok && ev(`DB.users.find(u=>u.username==='staff1').permissions.pay === false`));
     // admin session needed for updateUser (last-admin checks must run as admin)
-    const adminSession = `session = {userId: DB.users[0].id, username:'admin', name:'Admin', role:'admin', permissions: Users.allPerms(), at: Date.now()}`;
     ev(adminSession);
     ok('last admin cannot be deactivated', ev(`Users.updateUser(DB.users[0].id, {active:false}).ok === false`));
     ok('last admin cannot be demoted', ev(`Users.updateUser(DB.users[0].id, {role:'staff'}).ok === false`));
     // ---- AUDIT M7: admin→staff demotion resets permissions (fail-closed) ----
-    const admin2 = ev(`Users.createUser({username:'admin2', name:'Admin Two', password:'admin1234', role:'admin'}, {system:true})`);
+    const admin2 = ev(`Users.createUser({username:'admin2', name:'Admin Two', password:'admin1234', role:'admin'})`);
     ok('AUDIT M7 second admin created', admin2.ok === true);
     const dem = ev(`Users.updateUser(DB.users.find(u=>u.username==='admin2').id, {role:'staff'})`);
     ok('AUDIT M7 demote second admin succeeds', dem.ok === true);
@@ -103,6 +131,40 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('AUDIT M7 switching to admin force-checks all boxes', allChecked);
     ok('AUDIT M7 switching admin->staff unticks all boxes', allUnchecked);
     window.closeModal();
+    ev(`session = null`);
+
+    // ---- C10: failed edit must NOT persist (validate before mutate) ----
+    ev(adminSession);
+    ok('C10 role+short-password edit fails',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff1').id, {name:'Hacked Name', role:'admin', password:'ab'}).ok === false`));
+    ok('C10 failed edit left name unchanged', ev(`DB.users.find(u=>u.username==='staff1').name === 'Staff One'`));
+    ok('C10 failed edit left role unchanged (no silent admin)',
+      ev(`DB.users.find(u=>u.username==='staff1').role === 'staff'`));
+    ok('C10 failed edit left password unchanged',
+      ev(`Users.verify('staff1234', DB.users.find(u=>u.username==='staff1')) === true`) &&
+      ev(`Users.verify('ab', DB.users.find(u=>u.username==='staff1')) === false`));
+    ok('C10 5-char password edit fails, role unchanged',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff1').id, {role:'admin', password:'abc12'}).ok === false`) &&
+      ev(`DB.users.find(u=>u.username==='staff1').role === 'staff'`));
+    ok('C10 empty-name edit fails, name unchanged',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff1').id, {name:'  '}).ok === false`) &&
+      ev(`DB.users.find(u=>u.username==='staff1').name === 'Staff One'`));
+
+    // ---- duplicate usernames: update side ----
+    const staff2 = ev(`Users.createUser({username:'staff2', name:'Staff Two', password:'staff1234', role:'staff'})`);
+    ok('second staff user created', staff2.ok === true);
+    ok('duplicate username rejected on update',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff2').id, {username:'STAFF1'}).ok === false`));
+    ok('duplicate-username update left username unchanged',
+      ev(`DB.users.find(u=>u.username==='staff2').name === 'Staff Two'`));
+    ok('update with own username (same) succeeds',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff2').id, {username:'staff2'}).ok === true`));
+    ok('update with own username (case-only) succeeds',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff2').id, {username:'STAFF2'}).ok === true`));
+    ok('update to a free username succeeds',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff2').id, {username:'staff2b'}).ok === true`) &&
+      ev(`!!Users.findByUsername('staff2b')`));
+    ev(`Users.updateUser(DB.users.find(u=>u.username==='staff2b').id, {username:'staff2'})`);
     ev(`session = null`);
 
     // ---- login flow (needs integrated login rework) ----
@@ -194,6 +256,89 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('own password change works',
       ev(`Users.changeOwnPassword('newpass1', 'staff7777').ok === true`) &&
       ev(`Users.verify('staff7777', DB.users.find(u=>u.username==='staff1')) === true`));
+    ok('own password change rejects 5-char new password',
+      ev(`Users.changeOwnPassword('staff7777', 'abc12').ok === false`));
+    ok('admin reset rejects 5-char password',
+      ev(`Users.resetPassword(DB.users.find(u=>u.username==='staff1').id, 'abc12').ok === false`));
+
+    // ---- M-G10: login lockout helpers ----
+    ev(adminSession);
+    const failsBefore = ev(`DB.loginHistory.filter(h=>h.status==='failed' && h.username==='staff1').length`);
+    ok('M-G10 not locked initially', ev(`Users.loginLocked('staff1') === false`));
+    ev(`Users.recordFailedLogin('staff1'); Users.recordFailedLogin('staff1'); Users.recordFailedLogin('staff1'); Users.recordFailedLogin('staff1');`);
+    ok('M-G10 4 failures: not locked yet', ev(`Users.loginLocked('staff1') === false`));
+    const fifth = ev(`Users.recordFailedLogin('staff1')`);
+    ok('M-G10 5th failure locks (15 min)', fifth && fifth.count === 5 && fifth.locked === true);
+    ok('M-G10 loginLocked true after 5 failures', ev(`Users.loginLocked('staff1') === true`));
+    ok('M-G10 failed attempts recorded in login history',
+      ev(`DB.loginHistory.filter(h=>h.status==='failed' && h.username==='staff1').length === ` + (failsBefore + 5)));
+    ok('M-G10 successful login clears the count',
+      ev(`Users.recordLogin(DB.users.find(u=>u.username==='staff1'))`) === undefined &&
+      ev(`Users.loginLocked('staff1') === false`));
+    ev(`Users.recordFailedLogin('StAfF1')`);
+    ok('M-G10 failure counting is case-insensitive', ev(`DB.settings.loginFails['staff1'].count === 1`));
+    ok('M-G10 clearFailedLogins removes the count', ev(`Users.clearFailedLogins('staff1') === true`) &&
+      ev(`Users.loginLocked('staff1') === false`));
+    ok('M-G10 clearFailedLogins on clean user returns false', ev(`Users.clearFailedLogins('staff1') === false`));
+    ev(`Users.recordFailedLogin('ghost1'); Users.recordFailedLogin('ghost1'); Users.recordFailedLogin('ghost1'); Users.recordFailedLogin('ghost1'); Users.recordFailedLogin('ghost1');`);
+    ok('M-G10 unknown username locks too', ev(`Users.loginLocked('ghost1') === true`));
+    ok('M-G10 failed entry for unknown user has null userId',
+      ev(`DB.loginHistory.find(h=>h.status==='failed' && h.username==='ghost1').userId === null`));
+    ev(`Users.clearFailedLogins('ghost1')`);
+
+    // ---- M-S17: selfChanged flag ----
+    const admin3 = ev(`Users.createUser({username:'admin3', name:'Admin Three', password:'admin1234', role:'admin'})`);
+    ok('M-S17 second admin created for self-edit test', admin3.ok === true);
+    ev(`session = {userId: DB.users.find(u=>u.username==='admin3').id, username:'admin3', name:'Admin Three', role:'admin', permissions: Users.allPerms(), at: Date.now()}`);
+    const selfDemote = ev(`Users.updateUser(DB.users.find(u=>u.username==='admin3').id, {role:'staff'})`);
+    ok('M-S17 self-demotion returns selfChanged:true', selfDemote.ok === true && selfDemote.selfChanged === true);
+    ok('M-S17 self-demotion persisted', ev(`DB.users.find(u=>u.username==='admin3').role === 'staff'`));
+    const otherEdit = ev(`Users.updateUser(DB.users.find(u=>u.username==='staff1').id, {name:'Staff One'})`);
+    ok('M-S17 editing another user has no selfChanged', otherEdit.ok === true && !otherEdit.selfChanged);
+    const selfPw = ev(`Users.updateUser(DB.users.find(u=>u.username==='admin3').id, {password:'newpass9'})`);
+    ok('M-S17 password-only self edit has no selfChanged', selfPw.ok === true && !selfPw.selfChanged);
+    const admin4 = ev(`Users.createUser({username:'admin4', name:'Admin Four', password:'admin1234', role:'admin'})`);
+    ok('M-S17 third admin created for self-deactivate test', admin4.ok === true);
+    ev(`session = {userId: DB.users.find(u=>u.username==='admin4').id, username:'admin4', name:'Admin Four', role:'admin', permissions: Users.allPerms(), at: Date.now()}`);
+    const selfDeact = ev(`Users.setActive(DB.users.find(u=>u.username==='admin4').id, false)`);
+    ok('M-S17 self-deactivation returns selfChanged:true', selfDeact.ok === true && selfDeact.selfChanged === true);
+    ev(adminSession);
+    ok('M-S17 reactivated admin4', ev(`Users.setActive(DB.users.find(u=>u.username==='admin4').id, true).ok === true`));
+    ok('M-S17 usr_isSelf helper', ev(`Users.isSelf(DB.users[0].id) === true && Users.isSelf(DB.users.find(u=>u.username==='staff1').id) === false`));
+
+    // ---- duplicate-username live-data repair ----
+    ev(`DB.users.push({id:'usr-dup-zeeshan', username:'admin', name:'Zeshan Akbar', passwordHash:'x', salt:'y', hashVer:1, role:'admin', permissions: Users.allPerms(), active:true, ts:Date.now()})`);
+    ok('dedupe precondition: exactly two active admins named admin',
+      ev(`DB.users.filter(u=>u.username==='admin' && u.active!==false).length === 2`));
+    ok('dedupe renames Zeshan to zeeshan', ev(`Users.dedupeUsernames() === true`));
+    ok('dedupe result: Zeshan now username zeeshan',
+      ev(`Users.findByUsername('zeeshan') && Users.findByUsername('zeeshan').name === 'Zeshan Akbar'`));
+    ok('dedupe result: original admin untouched',
+      ev(`Users.findByUsername('admin') && Users.findByUsername('admin').name === 'Admin'`));
+    ok('dedupe second run changes nothing', ev(`Users.dedupeUsernames() === false`));
+
+    // ---- M-G7: billing gate on user admin functions (expired licence) ----
+    ev(`DB.settings.license = {key:'TEST-KEY', type:'1-year', expiresAt: Date.now()-86400000, lastCheck: Date.now()};`);
+    ok('M-G7 fixture: licence expired, billing blocked', ev(`License.requireBilling() === false`));
+    ok('M-G7 createUser blocked when expired',
+      ev(`Users.createUser({username:'blocked1', name:'Blocked', password:'blocked1', role:'staff'}).ok === false`));
+    ok('M-G7 updateUser blocked when expired',
+      ev(`Users.updateUser(DB.users.find(u=>u.username==='staff1').id, {name:'Blocked Name'}).ok === false`));
+    ok('M-G7 updateUser left name unchanged when expired',
+      ev(`DB.users.find(u=>u.username==='staff1').name === 'Staff One'`));
+    ok('M-G7 resetPassword blocked when expired',
+      ev(`Users.resetPassword(DB.users.find(u=>u.username==='staff1').id, 'blocked1').ok === false`));
+    ok('M-G7 lockRecord blocked when expired',
+      ev(`Users.lockRecord('sales','sale-test-lock','Audit') === false`));
+    ok('M-G7 unlockRecord blocked when expired',
+      ev(`Users.unlockRecord('sales','sale-test-lock') === false`));
+    ev(`session = {userId: DB.users.find(u=>u.username==='staff1').id, username:'staff1', name:'Staff One', role:'staff', permissions: Users.defaultStaffPerms(), at: Date.now()}`);
+    ok('M-G7 own-password change ALLOWLISTED under expired licence',
+      ev(`Users.changeOwnPassword('staff7777', 'staff8888').ok === true`) &&
+      ev(`Users.verify('staff8888', DB.users.find(u=>u.username==='staff1')) === true`));
+    ev(`DB.settings.license = {key:'TEST-KEY', type:'lifetime', lastCheck: Date.now()};`);
+    ok('M-G7 licence fixture restored to active', ev(`License.requireBilling() === true`));
+    ev(`session = null`);
 
   } catch (e) {
     t.push(['FAIL exception: ' + (e && e.stack || e), false]);

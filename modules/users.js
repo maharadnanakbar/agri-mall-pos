@@ -93,6 +93,12 @@ function usr_navVisible(id){
   return true;
 }
 
+// Minimum password length (M-G10 — raised from 4 to 6).
+var usr_MIN_PASSWORD_LEN = 6;
+// Login lockout (M-G10): 5 consecutive failures → 15-minute lock, per username.
+var usr_LOGIN_MAX_FAILS = 5;
+var usr_LOGIN_LOCK_MS = 15 * 60 * 1000;
+
 /* ---------------- users collection ---------------- */
 function usr_users(){ return DB.users || (DB.users = []); }
 function usr_findUser(id){ return usr_users().find(function(u){ return u.id === id; }) || null; }
@@ -100,6 +106,20 @@ function usr_findByUsername(username){
   var n = String(username || "").trim().toLowerCase();
   if(!n) return null;
   return usr_users().find(function(u){ return (u.username || "").toLowerCase() === n; }) || null;
+}
+// Is this id the currently logged-in session user? (M-S17 — self-edit wiring.)
+function usr_isSelf(id){
+  return !!(typeof session !== "undefined" && session && session.userId && id && session.userId === id);
+}
+// Username uniqueness (trimmed, case-insensitive, among non-deleted users;
+// update excludes self via excludeId). Login lookup (usr_findByUsername) is
+// separate — it must still find the record even if it was deactivated.
+function usr_usernameTaken(username, excludeId){
+  var n = String(username || "").trim().toLowerCase();
+  if(!n) return false;
+  return usr_users().some(function(u){
+    return u.id !== excludeId && !u.deleted && (u.username || "").toLowerCase() === n;
+  });
 }
 function usr_sessionUser(){
   if(!session || !session.userId) return null;
@@ -114,18 +134,28 @@ function usr_isLastActiveAdmin(id){
 function usr_validUsername(u){ return /^[a-z0-9._-]{3,20}$/i.test(u || ""); }
 
 // opts: {username, name, password, role, permissions}
-// sys: {system:true} — only first-run setup / migration may pass this
-// (no session exists yet, so the Admin check is skipped).
-function usr_createUser(opts, sys){
-  if(!(sys && sys.system) && !isAdmin()) return {ok: false, reason: "Sirf Admin user bana sakta hai."};
+//
+// C1 — NO caller-supplied bypass: the old `sys` parameter ({system:true})
+// let anyone with console access mint an admin pre-login via the Users
+// namespace, so it was removed entirely. The ONLY no-admin path is the
+// first-admin path, gated INSIDE this function on non-forgeable DB state:
+// zero users exist AND setup has not completed yet. Once setup is done
+// (or any user exists) only a logged-in Admin can create users.
+// Billing gate (M-G7) applies to every caller EXCEPT the first-admin path:
+// at fresh setup the licence is still in "setup" state (canBill() false),
+// so gating first-admin creation would brick a fresh install.
+function usr_createUser(opts){
+  var _firstAdmin = usr_users().length === 0 && !(DB.settings && DB.settings.setupDone);
+  if(!_firstAdmin && typeof License!=="undefined" && !License.requireBilling()) return {ok: false, reason: "License active nahi hai — billing band hai."};
+  if(!_firstAdmin && !isAdmin()) return {ok: false, reason: "Sirf Admin user bana sakta hai."};
   var username = String((opts && opts.username) || "").trim();
   var name = String((opts && opts.name) || "").trim();
   var password = (opts && opts.password) || "";
   var role = (opts && opts.role === "admin") ? "admin" : "staff";
   if(!usr_validUsername(username)) return {ok: false, reason: "Username 3-20 harf ka ho (a-z, 0-9, . _ -)."};
-  if(usr_findByUsername(username)) return {ok: false, reason: "Ye username pehle se maujood hai."};
+  if(usr_usernameTaken(username)) return {ok: false, reason: "Ye username pehle se maujood hai."};
   if(!name) return {ok: false, reason: "Poora naam zaroori hai."};
-  if(password.length < 4) return {ok: false, reason: "Password kam az kam 4 harf ka ho."};
+  if(password.length < usr_MIN_PASSWORD_LEN) return {ok: false, reason: "Password kam az kam 6 harf ka ho."};
   var salt = usr_newSalt();
   var user = {
     id: uid("usr"), username: username, name: name,
@@ -139,57 +169,112 @@ function usr_createUser(opts, sys){
   saveDB();
   return {ok: true, user: user};
 }
-// patch: {name, role, permissions, active, password?} — username kabhi nahi badalta.
-function usr_updateUser(id, patch, sys){
-  if(!(sys && sys.system) && !isAdmin()) return {ok: false, reason: "Sirf Admin user badal sakta hai."};
+// patch: {name, role, permissions, active, password?, username?} —
+// username normally never changes (the form disables it on edit), but if
+// a caller does pass one it is validated + uniqueness-checked like create.
+// C10 — validate EVERYTHING before mutating anything, so a failed edit can
+// never leave partial changes behind for a later saveDB() to persist.
+// Belt-and-braces: a snapshot is taken first and restored on any error
+// return or exception after mutation begins.
+// M-S17 — returns {ok:true, user, selfChanged:true} when the edited id is
+// the logged-in session user and role/active changed; the caller (pos-base
+// wiring) must force a re-login then, because the live session keeps the
+// old powers otherwise.
+function usr_updateUser(id, patch){
+  if(typeof License!=="undefined" && !License.requireBilling()) return {ok: false, reason: "License active nahi hai — billing band hai."};
+  if(!isAdmin()) return {ok: false, reason: "Sirf Admin user badal sakta hai."};
   var u = usr_findUser(id);
   if(!u) return {ok: false, reason: "User nahi mila."};
   patch = patch || {};
+  // Snapshot for belt-and-braces restore (field-wise, so the DB.users
+  // array keeps holding this same object).
+  var snap = JSON.parse(JSON.stringify(u));
+  var restore = function(){
+    var keys = Object.keys(u);
+    for(var i = 0; i < keys.length; i++) delete u[keys[i]];
+    for(var k in snap) u[k] = snap[k];
+  };
+  var fail = function(reason){ restore(); return {ok: false, reason: reason}; };
+  // ---- validate everything FIRST (no mutation below this line until apply) ----
+  var newName = u.name, newUsername = u.username, newRole = u.role, newActive = u.active;
+  var newPerms = u.permissions, newPassword = null;
+  var roleChanged = false, activeChanged = false;
+  if(patch.username !== undefined){
+    var un = String(patch.username || "").trim();
+    if(un.toLowerCase() !== (u.username || "").toLowerCase()){
+      if(!usr_validUsername(un)) return fail("Username 3-20 harf ka ho (a-z, 0-9, . _ -).");
+      if(usr_usernameTaken(un, u.id)) return fail("Ye username pehle se maujood hai.");
+      newUsername = un;
+    }
+  }
   if(patch.name !== undefined){
     var nm = String(patch.name || "").trim();
-    if(!nm) return {ok: false, reason: "Poora naam zaroori hai."};
-    u.name = nm;
+    if(!nm) return fail("Poora naam zaroori hai.");
+    newName = nm;
   }
   if(patch.role !== undefined && patch.role !== u.role){
     if(patch.role === "staff" && usr_isLastActiveAdmin(id))
-      return {ok: false, reason: "Aakhri Admin ko Staff nahi banaya ja sakta."};
-    u.role = (patch.role === "admin") ? "admin" : "staff";
-    if(u.role === "admin") u.permissions = usr_allPerms();
-    /* Demotion: admin ki sab permissions khatam — staff ko koi permission nahi
-       milti jab tak Admin dobara khud na de (fail-closed; warna demoted user
-       ke paas sab permissions reh jati thin). */
-    else u.permissions = {};
+      return fail("Aakhri Admin ko Staff nahi banaya ja sakta.");
+    newRole = (patch.role === "admin") ? "admin" : "staff";
+    roleChanged = true;
   }
-  if(patch.permissions !== undefined && u.role !== "admin") u.permissions = usr_normPerms(patch.permissions);
+  if(patch.permissions !== undefined && newRole !== "admin") newPerms = usr_normPerms(patch.permissions);
   if(patch.active !== undefined && patch.active !== u.active){
     if(patch.active === false && usr_isLastActiveAdmin(id))
-      return {ok: false, reason: "Aakhri Admin ko band nahi kiya ja sakta."};
-    u.active = !!patch.active;
+      return fail("Aakhri Admin ko band nahi kiya ja sakta.");
+    newActive = !!patch.active;
+    activeChanged = true;
   }
   if(patch.password){
-    if(patch.password.length < 4) return {ok: false, reason: "Password kam az kam 4 harf ka ho."};
-    u.salt = usr_newSalt();
-    u.passwordHash = usr_hashPassword(patch.password, u.salt);
-    u.hashVer = 1;
+    if(patch.password.length < usr_MIN_PASSWORD_LEN) return fail("Password kam az kam 6 harf ka ho.");
+    newPassword = patch.password;
   }
-  u.ts = Date.now();
-  log("User update", u.username + (patch.password ? " (password badla)" : ""));
+  // ---- apply (cannot fail on validation anymore) ----
+  try{
+    u.username = newUsername;
+    u.name = newName;
+    if(roleChanged){
+      u.role = newRole;
+      if(newRole === "admin") u.permissions = usr_allPerms();
+      /* Demotion: admin ki sab permissions khatam — staff ko koi permission nahi
+         milti jab tak Admin dobara khud na de (fail-closed; warna demoted user
+         ke paas sab permissions reh jati thin). */
+      else u.permissions = {};
+    } else if(patch.permissions !== undefined && u.role !== "admin"){
+      u.permissions = newPerms;
+    }
+    u.active = newActive;
+    if(newPassword){
+      u.salt = usr_newSalt();
+      u.passwordHash = usr_hashPassword(newPassword, u.salt);
+      u.hashVer = 1;
+    }
+    u.ts = Date.now();
+  }catch(e){
+    restore();
+    return {ok: false, reason: "User update nahi ho saka."};
+  }
+  log("User update", u.username + (newPassword ? " (password badla)" : ""));
   saveDB();
-  return {ok: true, user: u};
+  return {ok: true, user: u, selfChanged: usr_isSelf(id) && (roleChanged || activeChanged)};
 }
 function usr_resetPassword(id, newPassword){
+  if(typeof License!=="undefined" && !License.requireBilling()) return {ok: false, reason: "License active nahi hai — billing band hai."};
   if(!isAdmin()) return {ok: false, reason: "Sirf Admin password reset kar sakta hai."};
-  if(!newPassword || newPassword.length < 4) return {ok: false, reason: "Password kam az kam 4 harf ka ho."};
+  if(!newPassword || newPassword.length < usr_MIN_PASSWORD_LEN) return {ok: false, reason: "Password kam az kam 6 harf ka ho."};
   var r = usr_updateUser(id, {password: newPassword});
   if(r.ok) log("Password reset", r.user.username);
   return r;
 }
 // Apna password khud badlein (koi bhi logged-in user; purana password zaroori).
+// ALLOWLISTED — no billing gate here on purpose: apna password badalna
+// expired licence ke neeche bhi desirable hai (user ko lock-out se bachata
+// hai, billing ka koi kaam nahi karta).
 function usr_changeOwnPassword(oldPassword, newPassword){
   var me = usr_sessionUser();
   if(!me) return {ok: false, reason: "Login nahi hain."};
   if(!usr_verifyPassword(oldPassword || "", me)) return {ok: false, reason: "Purana password ghalat hai."};
-  if(!newPassword || newPassword.length < 4) return {ok: false, reason: "Naya password kam az kam 4 harf ka ho."};
+  if(!newPassword || newPassword.length < usr_MIN_PASSWORD_LEN) return {ok: false, reason: "Naya password kam az kam 6 harf ka ho."};
   me.salt = usr_newSalt();
   me.passwordHash = usr_hashPassword(newPassword, me.salt);
   me.hashVer = 1;
@@ -204,28 +289,124 @@ function usr_setActive(id, active){
 // First-run setup se bulaaya jaata hai (saveSetup): username 'admin',
 // password = setup me diya gaya Admin password. Dobara call ho to maujood
 // admin wapas milta hai — duplicate nahi banta.
+//
+// C1 — ye function usr_createUser se NAHI guzarta: uska first-admin gate
+// (!setupDone) saveSetup/migrateDB ke call order se takrata hai (dono
+// setupDone=true hone ke BAAD call karte hain). Is liye creation yahan
+// inline hai, sirf is hard gate ke saath: ZERO users maujood hon. Username
+// ("admin") aur role fixed hain, aur koi bhi user maujood ho to ye kabhi
+// naya admin nahi banata — purana {system:true} bypass is se bilkul mukhtalif
+// tha (wo kisi bhi waqt, kisi bhi naam ka admin bana deta tha). Koi billing
+// gate bhi nahi: setup ke waqt licence abhi "setup" state me hota hai.
+// Password length yahan 4 hai (legacy PIN migration — purane Admin PIN 4
+// harf ke the); naye passwords ke liye minimum 6 hai (usr_createUser).
 function usr_createFirstAdmin(password){
   var ex = usr_findByUsername("admin");
   if(ex) return ex;
-  var r = usr_createUser(
-    {username: "admin", name: "Admin", password: password, role: "admin"},
-    {system: true}
-  );
-  return r.ok ? r.user : null;
+  if(usr_users().length > 0) return null;
+  var pw = String(password || "");
+  if(pw.length < 4) return null;
+  var salt = usr_newSalt();
+  var user = {
+    id: uid("usr"), username: "admin", name: "Admin",
+    passwordHash: usr_hashPassword(pw, salt), salt: salt, hashVer: 1,
+    role: "admin", permissions: usr_allPerms(), active: true, ts: Date.now()
+  };
+  usr_users().push(user);
+  log("User banaya", "admin (admin)");
+  saveDB();
+  return user;
 }
 
-/* ---------------- login history ---------------- */
+// One-time live-data repair (duplicate "admin" usernames — 8 Dec 2026 backup:
+// Adnan Akbar + Zeshan Akbar, dono username "admin"). Sirf tab jab EXACTLY
+// do active users "admin" username share karte hon: "Zeshan Akbar" naam
+// wale (ya, na mile to, non-Adnan) ko "zeeshan" rename karta hai, log karta
+// hai, aur true return karta hai. migrateDB se once-only settings guard ke
+// neeche call karein (contract: if(!DB.settings.usernamesDeduped){
+// Users.dedupeUsernames(); DB.settings.usernamesDeduped = true; }).
+// Kisi aur haalat me kuch nahi badalta, false return karta hai.
+function usr_dedupeUsernames(){
+  var dupes = usr_users().filter(function(u){
+    return (u.username || "").toLowerCase() === "admin" && u.active !== false && !u.deleted;
+  });
+  if(dupes.length !== 2) return false;
+  var target = dupes.find(function(u){ return (u.name || "").trim() === "Zeshan Akbar"; })
+    || dupes.find(function(u){ return (u.name || "").toLowerCase().indexOf("adnan") < 0; });
+  if(!target) return false;
+  if(usr_usernameTaken("zeeshan", target.id)) return false;
+  var old = target.username;
+  target.username = "zeeshan";
+  target.ts = Date.now();
+  log("Username dedupe", old + " → zeeshan (" + target.name + ")");
+  saveDB();
+  return true;
+}
+
+/* ---------------- login history + lockout (M-G10) ---------------- */
 function usr_loginHistory(){ return DB.loginHistory || (DB.loginHistory = []); }
+// Per-username failure counts, persisted in DB.settings.loginFails:
+// { "<lowercase username>": {count, lockedUntil} }.
+// NOTE: settings merge across devices only merges some keys, so a lockout
+// is enforced on the device where the failures happened.
+function usr_loginFails(){
+  if(!DB.settings) DB.settings = {};
+  return DB.settings.loginFails || (DB.settings.loginFails = {});
+}
+// 5 consecutive failures → 15-minute lock. Also records the failed attempt
+// in login history (status "failed"). Returns {count, locked}.
+function usr_recordFailedLogin(username){
+  var name = String(username || "").trim();
+  var key = name.toLowerCase();
+  if(!key) return {count: 0, locked: false};
+  var fails = usr_loginFails();
+  var rec = fails[key] || (fails[key] = {count: 0, lockedUntil: 0});
+  rec.count = (rec.count || 0) + 1;
+  if(rec.count >= usr_LOGIN_MAX_FAILS) rec.lockedUntil = Date.now() + usr_LOGIN_LOCK_MS;
+  // usr_recordLogin saves, which persists the loginFails change too.
+  usr_recordLogin(usr_findByUsername(name), "failed", name);
+  return {count: rec.count, locked: usr_loginLocked(name)};
+}
+// True while the 15-minute lock (after 5 consecutive failures) is active.
+function usr_loginLocked(username){
+  var key = String(username || "").trim().toLowerCase();
+  if(!key || !DB.settings || !DB.settings.loginFails) return false;
+  var rec = DB.settings.loginFails[key];
+  return !!(rec && rec.lockedUntil && rec.lockedUntil > Date.now());
+}
+// Successful login clears the count (also done automatically inside
+// usr_recordLogin on success). Persists when it removed anything.
+function usr_clearFailedLogins(username){
+  var key = String(username || "").trim().toLowerCase();
+  if(!key || !DB.settings || !DB.settings.loginFails) return false;
+  if(!DB.settings.loginFails[key]) return false;
+  delete DB.settings.loginFails[key];
+  saveDB();
+  return true;
+}
 // Login par: is user ki pehle wali khuli (logoutAt null) entries band karo
 // (tab band ho gaya tha), phir nayi entry. Max 500 entries rakhein.
-function usr_recordLogin(user){
+// status: "success" (default) ya "failed". Failed entries carry
+// status:"failed", loginAt==logoutAt (koi session nahi khula), aur user
+// null ho sakta hai (unknown username) — tab usernameHint use hota hai.
+// Successful login clears that username's failed-login count (M-G10).
+function usr_recordLogin(user, status, usernameHint){
   var now = Date.now();
-  usr_loginHistory().forEach(function(h){
-    if(h.userId === user.id && !h.logoutAt){ h.logoutAt = now; h.ts = now; }
-  });
+  status = status || "success";
+  if(status === "success" && user){
+    usr_loginHistory().forEach(function(h){
+      if(h.userId === user.id && !h.logoutAt){ h.logoutAt = now; h.ts = now; }
+    });
+    if(DB.settings && DB.settings.loginFails){
+      delete DB.settings.loginFails[String(user.username || "").trim().toLowerCase()];
+    }
+  }
   usr_loginHistory().unshift({
-    id: uid("lh"), userId: user.id, username: user.username, name: user.name,
-    loginAt: now, logoutAt: null, ts: now
+    id: uid("lh"), userId: user ? user.id : null,
+    username: user ? user.username : (usernameHint || ""),
+    name: user ? user.name : (usernameHint || ""),
+    status: status,
+    loginAt: now, logoutAt: (status === "success" ? null : now), ts: now
   });
   if(DB.loginHistory.length > 500) DB.loginHistory.length = 500;
   saveDB();
@@ -259,6 +440,7 @@ function usr_lockCheck(rec, what){
   return false;
 }
 function usr_lockRecord(coll, id, reason){
+  if(typeof License!=="undefined" && !License.requireBilling()) return false;
   if(!isAdmin()){ toast("Sirf Admin record lock kar sakta hai.", "err"); return false; }
   var rec = (DB[coll] || []).find(function(r){ return r.id === id; });
   if(!rec){ toast("Record nahi mila.", "err"); return false; }
@@ -275,6 +457,7 @@ function usr_lockRecord(coll, id, reason){
   return true;
 }
 function usr_unlockRecord(coll, id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return false;
   if(!isAdmin()){ toast("Sirf Admin record unlock kar sakta hai.", "err"); return false; }
   var rec = (DB[coll] || []).find(function(r){ return r.id === id; });
   if(!rec){ toast("Record nahi mila.", "err"); return false; }
@@ -520,7 +703,7 @@ function usr_userForm(id){
     '<div><label>Role</label><select id="usr-f-role" onchange="usr_roleChanged()">' +
       '<option value="staff"' + (role === "staff" ? " selected" : "") + '>Staff</option>' +
       '<option value="admin"' + (role === "admin" ? " selected" : "") + '>Admin (sab permissions)</option></select></div>' +
-    '<div><label>' + (u ? "Naya Password (khaali = wahi rahega)" : "Password *") + '</label><input id="usr-f-pass" type="password" placeholder="kam az kam 4 harf" autocomplete="new-password"></div>' +
+    '<div><label>' + (u ? "Naya Password (khaali = wahi rahega)" : "Password *") + '</label><input id="usr-f-pass" type="password" placeholder="kam az kam 6 harf" autocomplete="new-password"></div>' +
     '</div>' +
     '<div class="mt"><label>Permissions (Staff ke liye — Admin ko sab hoti hain)</label><div id="usr-f-perms" style="opacity:' + (role === "admin" ? "0.45" : "1") + '">' + checks + '</div></div>' +
     (u ? '<label class="mt" style="display:block"><input type="checkbox" id="usr-f-active"' + (u.active ? " checked" : "") + '> Active (login kar sakta hai)</label>' : ""),
@@ -547,6 +730,8 @@ function usr_saveUserForm(id){
     r = usr_updateUser(id, patch);
   }
   if(!r.ok){ toast(r.reason, "err"); return; }
+  /* M-S17: apni role/permissions/active badli ho to foran dobara login. */
+  if(r.selfChanged){ closeModal(); toast("Aap ki apni role/permissions badal gayin — dobara login karein.", "ok"); logout(); return; }
   closeModal(); render();
   toast(id ? "User update ho gaya." : "User ban gaya.", "ok");
 }
@@ -556,6 +741,8 @@ function usr_toggleActive(id, active){
   if(!active && !confirm("User '" + u.username + "' ko deactivate karein? Wo login nahi kar sakega (data mehfooz rahega).")) return;
   var r = usr_setActive(id, active);
   if(!r.ok){ toast(r.reason, "err"); return; }
+  /* M-S17: khud ko deactivate kiya ho to foran dobara login. */
+  if(r.selfChanged){ toast("Aap ne khud ko deactivate kar diya — dobara login karein.", "ok"); logout(); return; }
   render();
   toast(active ? "User activate ho gaya." : "User deactivate ho gaya.", "ok");
 }
@@ -564,7 +751,7 @@ function usr_resetPwModal(id){
   if(!u) return;
   openModal("Reset Password — " + u.username,
     '<p class="small mb">Naya password user ko bata dein — wo login ke baad khud badal sakta hai (Users view → Apna Password).</p>' +
-    '<label>Naya Password *</label><input id="usr-reset-pass" type="password" placeholder="kam az kam 4 harf" autocomplete="new-password">',
+    '<label>Naya Password *</label><input id="usr-reset-pass" type="password" placeholder="kam az kam 6 harf" autocomplete="new-password">',
     '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>' +
     '<button class="btn btn-amber" onclick="usr_doResetPw(\'' + id + '\')">Reset Password</button>');
 }
@@ -579,7 +766,7 @@ function usr_doResetPw(id){
 function usr_changePwModal(){
   openModal("Apna Password Badlein",
     '<label>Purana Password *</label><input id="usr-pw-old" type="password" autocomplete="current-password">' +
-    '<label>Naya Password *</label><input id="usr-pw-new" type="password" placeholder="kam az kam 4 harf" autocomplete="new-password">' +
+    '<label>Naya Password *</label><input id="usr-pw-new" type="password" placeholder="kam az kam 6 harf" autocomplete="new-password">' +
     '<label>Naya Password (dobara) *</label><input id="usr-pw-new2" type="password" autocomplete="new-password">',
     '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>' +
     '<button class="btn btn-green" onclick="usr_doChangePw()">Password Badlein</button>');
@@ -606,10 +793,11 @@ function usr_vLoginHistory(){
   });
   var rows = list.map(function(h){
     var open = !h.logoutAt;
+    var failed = h.status === "failed";
     return '<tr><td><b>' + esc(h.name || "") + '</b><div class="small">' + esc(h.username || "") + '</div></td>' +
-      '<td>' + fmtDateTime(h.loginAt) + '</td>' +
-      '<td>' + (open ? '<span class="badge" style="background:#DCFCE7;color:#166534">Abhi login hai</span>' : fmtDateTime(h.logoutAt)) + '</td>' +
-      '<td>' + (open ? "—" : usr_fmtDur((h.logoutAt || 0) - (h.loginAt || 0))) + '</td></tr>';
+      '<td>' + (failed ? '<span class="badge" style="background:#FEE2E2;color:#991B1B">Failed</span> ' : '') + fmtDateTime(h.loginAt) + '</td>' +
+      '<td>' + (failed ? "—" : (open ? '<span class="badge" style="background:#DCFCE7;color:#166534">Abhi login hai</span>' : fmtDateTime(h.logoutAt))) + '</td>' +
+      '<td>' + (failed || open ? "—" : usr_fmtDur((h.logoutAt || 0) - (h.loginAt || 0))) + '</td></tr>';
   }).join("");
   return '<div class="card"><h3>🕐 Login History</h3>' +
     '<p class="small mb">Kaun kab login/logout hua — auto-lock logout bhi yahan record hota hai. Aakhri 500 entries rakhi jati hain.</p>' +
@@ -640,8 +828,15 @@ var Users = {
   changeOwnPassword: usr_changeOwnPassword,
   setActive: usr_setActive,
   createFirstAdmin: usr_createFirstAdmin,
+  dedupeUsernames: usr_dedupeUsernames,
+  isSelf: usr_isSelf,
   recordLogin: usr_recordLogin,
   recordLogout: usr_recordLogout,
+  recordFailedLogin: usr_recordFailedLogin,
+  loginLocked: usr_loginLocked,
+  clearFailedLogins: usr_clearFailedLogins,
+  loginMaxFails: usr_LOGIN_MAX_FAILS,
+  loginLockMs: usr_LOGIN_LOCK_MS,
   can: usr_can,
   require: usr_require,
   navVisible: usr_navVisible,

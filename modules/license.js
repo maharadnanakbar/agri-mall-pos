@@ -24,7 +24,9 @@
    Offline grace: if a periodic check fails (no internet), billing keeps
    working for 7 days from the last successful check, then locks until a
    check succeeds. A "revoked"/"expired" answer from the server overrides
-   local state immediately.
+   local state immediately. A licence record with NEITHER lastCheck NOR
+   activatedAt fails CLOSED (grace exhausted, billing locked) — it must
+   never bill on an unverifiable record.
 */
 
 /* ===== LICENSE SERVER URL — Akbar deploys license-server/Code.gs as a web
@@ -35,7 +37,11 @@ var LICENSE_ENDPOINT = "https://script.google.com/macros/s/AKfycbx4tJ6bZ6NVqkUz7
 var License = (function(){
   var ALPH = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I — no confusion
   var GRACE_MS = 7 * 24 * 60 * 60 * 1000;         // 7 days offline grace
-  var RECHECK_MS = 24 * 60 * 60 * 1000;           // re-check at most daily
+  // v1.3.1: re-check at most every 6 hours (was 24h). A revoked licence
+  // used to survive up to a full day on an active session; the hourly
+  // timer + boot check now actually re-validate within ~6h. One tiny
+  // sheet read per device per 6h is negligible server load.
+  var RECHECK_MS = 6 * 60 * 60 * 1000;            // re-check at most every 6h
   var _recheckTimer = null;
 
   /* ---------- key format + checksum (must match Code.gs) ---------- */
@@ -96,7 +102,11 @@ var License = (function(){
     var lic = stored();
     if(!lic) return null;
     var lc = Number(lic.lastCheck || lic.activatedAt || 0);
-    if(!lc) return null;
+    // v1.3.1: fail CLOSED. A record with neither timestamp is unverifiable
+    // (corrupt import / hand-made record) — it used to return null, which
+    // made graceLocked false and let it bill forever offline. 0 grace days
+    // left locks billing; data stays viewable.
+    if(!lc) return 0;
     return Math.max(0, 7 - Math.floor((Date.now() - lc) / 86400000));
   }
   function getStatus(){
@@ -109,8 +119,12 @@ var License = (function(){
     }
     var exp = Number(lic.expiresAt || 0);
     if(!exp) return { state:"setup", type:lic.type, expiresAt:null, daysLeft:null, graceLocked:false, lastCheck:lic.lastCheck || null };
-    var daysLeft = Math.ceil((exp - Date.now()) / 86400000);
-    if(daysLeft < 0) return { state:"expired", type:lic.type, expiresAt:exp, daysLeft:daysLeft, graceLocked:false, lastCheck:lic.lastCheck || null };
+    // v1.3.1: expiry is exact. Math.ceil used to overrun by ~24h BOTH ways:
+    // expiring in 1h showed 1 day left, and a licence expired 1h ago showed
+    // daysLeft -0 (not < 0) so it stayed "active" for up to a day past expiry.
+    // Now: expired the moment exp passes, and daysLeft is whole days left.
+    if(exp <= Date.now()) return { state:"expired", type:lic.type, expiresAt:exp, daysLeft:0, graceLocked:false, lastCheck:lic.lastCheck || null };
+    var daysLeft = Math.floor((exp - Date.now()) / 86400000);
     var g2 = graceDaysLeft();
     return { state:"active", type:lic.type, expiresAt:exp, daysLeft:daysLeft, graceLocked:(g2 !== null && g2 <= 0), lastCheck:lic.lastCheck || null };
   }

@@ -1,50 +1,96 @@
-# Agri Mall POS — SaaS
+# Agri Mall POS
 
-Pesticide, seed & fertilizer shop billing software — sold as a licensed product to agri shops (one-time license: 1-year or lifetime).
+**Complete billing, stock & khata software for pesticide, seed and fertilizer shops.**
 
-- **PC app:** Windows desktop via Tauri v2 (`.msi` / `.exe`)
-- **Mobile app:** Android via Capacitor 8 (`.apk`)
-- **Offline-first:** full functionality without internet; data lives on the device.
-- **Sync (FREE):** each shop's own Google Sheet + Apps Script — no Client ID, no API, no cost.
-- **Backup:** daily auto-backup on device + optional Google Drive folder backup (Drive for Desktop, free, no API).
+Fast billing, expiry-wise stock selling, customer & supplier khata, udhaar reminders, full accounting, and PC + mobile sync — all offline-first. One-time license, no monthly charges.
 
-## Repo layout
+> Developed by Mahar Adnan Akbar — WhatsApp: **0344-7113080**
 
-```
-pos-base.html          # shared app — ALL features live here (single file)
-build.py               # desktop build: pos-base.html -> src/index.html + Tauri injections
-src-tauri/             # PC app shell (Rust, 8 native commands only)
-android/ + mobile/     # mobile app (Capacitor)
-capacitor.config.json
-test-frontend.js       # jsdom test suite (run: node test-frontend.js)
-modules/               # feature modules (development) — inlined into pos-base.html at integration
-.github/workflows/     # build.yml (Windows) + android.yml (APK)
-```
+## Who it is for
 
-## Build
+Pesticide, seed and fertilizer shops that want one app for the whole dukaan: sale, stock, khata, purchases, payments and reports — on PC and on mobile.
 
-```sh
-npm ci
-npx tailwindcss -i src/css/input.css -o src/css/app.css --minify
-python3 build.py            # -> src/index.html
-npx tauri build             # Windows installer (or push to GitHub Actions)
-npx cap sync android        # Android
-```
+## Screenshots
 
-## Tests
+| Dashboard | New Sale | Sales |
+|---|---|---|
+| ![Dashboard](docs/screenshots/04-dashboard.png) | ![New Sale](docs/screenshots/05-new-sale.png) | ![Sales](docs/screenshots/06-sales.png) |
 
-```sh
-node test-frontend.js
-```
+| Inventory | Customers (Khata) | Suppliers |
+|---|---|---|
+| ![Inventory](docs/screenshots/07-inventory.png) | ![Customers](docs/screenshots/08-customers.png) | ![Suppliers](docs/screenshots/10-suppliers.png) |
 
-All tests must pass before any release. The app must render in jsdom with zero JS errors.
+| Purchases | Stock Register | Reports & Accounting |
+|---|---|---|
+| ![Purchases](docs/screenshots/11-purchases.png) | ![Stock Register](docs/screenshots/13-registers.png) | ![Reports](docs/screenshots/19-reports.png) |
 
-## License model (Phase 4)
+| Promises & Reminders | Price List | Warehouse |
+|---|---|---|
+| ![Promises](docs/screenshots/15-promises.png) | ![Price List](docs/screenshots/16-price-list.png) | ![Warehouse](docs/screenshots/12-warehouse.png) |
 
-Licensed one-time per shop: **1-year** (expires) or **lifetime** (no expiry). Each shop installs the app and activates with a license key issued by Akbar Sons. The license hook lives in `modules/license.js` (inlined into `pos-base.html`); the activation backend is built in Phase 4.
+## Features
 
-## Data
+**Billing & Sale**
+- Fast sale screen — barcode, keyboard shortcuts, product search by name or alias
+- Batch preview before saving: see exactly which batch (and cost) will be used
+- Urdu and English bills, thermal receipt printing
+- Cash, bank, split and udhaar sales; partial payments
+- Sale edit, return and delete with full history
 
-A fresh install starts with an **empty database** — no demo shop data is bundled. A first-run setup screen collects the shop's name, phones, address, dealer licence number and Admin PIN. An optional demo dataset (clearly fake names) can be loaded from Settings and wiped with one click.
+**Stock — expiry-wise (FEFO)**
+- Every purchase becomes a batch with batch no, MFG, expiry and its own cost
+- Oldest stock sells first — no expired stock sold by mistake
+- Pesticide / seed / fertilizer stock registers, company-wise register
+- Low-stock alerts, minimum-stock query, multi-warehouse stock
+- Product merge — same product from different suppliers, one name, all rates kept
 
-Developed by Mahar Adnan Akbar.
+**Khata & Udhaar**
+- Customer and supplier ledgers with full history
+- Udhaar promises with due dates and WhatsApp reminders
+- Credit-limit warnings, area-wise ledger (Chak / village grouping)
+- Supplier rate history — see what each supplier charged last time
+
+**Purchases**
+- Purchase orders, receive (GRN), purchase return
+- Supplier-wise rates, landed cost (freight, labour)
+- Supplier payments and balances
+
+**Payments, Cheques & Accounting**
+- Payment in / out, cash and bank, dasti advance
+- Cheque management with due-date alerts
+- Cash Book, Day Book, Trial Balance, Profit & Loss, Balance Sheet
+- Product-wise profit, party-wise profit, expense tracking (Shop / Home separate)
+
+**Sync, Backup & Security**
+- Works fully offline — no internet needed for daily use
+- PC + mobile sync (one license covers 2 devices: PC and phone)
+- Daily auto-backup on device, plus optional Google Drive backup
+- Admin / Staff roles with permissions, login history, auto-lock
+
+**Search everywhere**
+- Search bars on every list — products, customers, suppliers, sales, purchases, payments, cheques, holds, registers and reports.
+
+## Pricing — one-time license, no monthly fee
+
+| License | Price | Validity |
+|---|---|---|
+| 1-Year | **Rs 7,000** | 1 year |
+| Lifetime | **Rs 25,000** | Forever |
+
+- One license covers **2 devices** (PC + phone).
+- No trial. After expiry, billing locks but your old data stays viewable.
+- Free sync and free backup included — no hidden charges.
+
+## Requirements
+
+- **PC:** Windows 10 / 11
+- **Mobile:** Android phone
+- Internet needed only for license activation and sync — daily billing works offline.
+
+## How to buy
+
+WhatsApp us on **0344-7113080** for a license key and installation help.
+
+---
+
+*Agri Mall POS — Developed by Mahar Adnan Akbar.*

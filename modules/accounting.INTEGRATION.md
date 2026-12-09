@@ -299,7 +299,7 @@ NEW:
   log("Payment deleted", (p.no||"")+" "+fmt(p.amount));
 ```
 
-(`ac_onPaymentDeleted` marks the linked pending cheque `returned` and
+(`ac_onPaymentDeleted` marks the linked pending OR cleared cheque `returned` and
 clears `linkedPaymentId`. The `saveDB()` already in `delPayment` persists it.)
 
 ## 5. NAV / views / roles

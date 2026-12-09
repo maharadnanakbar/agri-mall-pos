@@ -14,7 +14,9 @@ let ac_cqStatus = "all", ac_cqParty = "all", ac_cqQ = "";
 let ac_chequeEditId = null, ac_cqFormType = "customer";
 let ac_journalQ = "", ac_journalEditId = null;
 let ac_cashDate = todayStr();
+let ac_cashQ = "";
 let ac_dayDate = todayStr();
+let ac_dayQ = "";
 let ac_tbDate = todayStr();
 let ac_bsDate = todayStr();
 let ac_plFrom = todayStr().slice(0, 7) + "-01", ac_plTo = todayStr();
@@ -54,8 +56,79 @@ function ac_partyKind(id) {
   return null;
 }
 function ac_addDays(ds, n) { const d = new Date((ds || todayStr()) + "T00:00:00"); d.setDate(d.getDate() + n); return todayStr(d); }
-function ac_daysBetween(a, b) { return Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000); }
+/* Malformed date -> null (never NaN): callers render "—" / "date ghalat"
+   instead of "Due in NaN days". */
+function ac_daysBetween(a, b) {
+  const da = new Date((a || "") + "T00:00:00"), db = new Date((b || "") + "T00:00:00");
+  if (isNaN(da.getTime()) || isNaN(db.getTime())) return null;
+  return Math.round((db - da) / 86400000);
+}
 function ac_sum(list, f) { return Math.round(list.reduce((a, x) => a + (Number(f(x)) || 0), 0)); }
+/* Canonical area key: one chak, one key, however the village was typed —
+   "Chak No 173TDA", "CHAK NO 173 /TDA" and "173/TDA" all key to "173tda".
+   Look-alikes stay separate ON PURPOSE, never auto-merged: "a173tda"
+   (A173TDA / Chak A73TDA — probably typos), "173atda" (173-A — possibly
+   a real sub-chak), bare "173", and "512" vs "512tda". The owner merges
+   those via the rename tool, never the code. */
+function ac_normArea(v) {
+  let s = String(v || "").trim().replace(/\s+/g, " ").toLowerCase();
+  if (!s) return "";
+  s = s.replace(/\bchak\b/g, "").replace(/\bno\b/g, "");
+  s = s.replace(/[.\/\s]/g, "");
+  return s;
+}
+/* Most common raw spelling in a list of rows — the display label for a
+   canonical area group. Ties keep the first spelling seen. (No hardcoded
+   area list: every shop has its own areas; standardisation is the
+   normalizer key + the admin rename tool, never a per-shop table.) */
+function ac_areaLabel(rows) {
+  const counts = {};
+  let best = "", bestN = 0;
+  rows.forEach(r => {
+    const raw = String((r && r.areaRaw) || "").trim() || "— No area —";
+    const n = (counts[raw] = (counts[raw] || 0) + 1);
+    if (n > bestN) { bestN = n; best = raw; }
+  });
+  return best || "— No area —";
+}
+/* Bank reports key a cleared cheque payment on its CLEAR date, not the
+   issue date (M-S21). Legacy cleared cheque payments without a
+   clearedDate fall back to the issue date. */
+function ac_bankDate(p) {
+  if (p && p.method === "cheque" && p.status === "cleared" && p.clearedDate) return p.clearedDate;
+  return (p && p.date) || "";
+}
+/* Other income: ONLY an explicitly-marked income receipt counts.
+   Loans, capital injections and hold advances are liabilities /
+   customer advances, never profit — even when they arrive with no
+   accountId and no category (the old rule counted any such receipt).
+   Live data 8 Dec 2026: "Brother Loan (Nov 10 tak wapis)" Rs 330,000
+   and "New Invest" Rs 35,000 were both counted as income.
+   NOTE: the payment form offers no income category yet (pos-base.html
+   openPayment, type "in" only offers "Dasti Advance") — until it does,
+   genuine income must say so in its purpose (e.g. "Commission"). */
+const ac_INCOME_CATEGORIES = ["Other Income", "Commission", "Discount Received", "Interest Received", "Rent Received", "Sale of Scrap", "Misc Income"];
+const ac_NON_INCOME_RE = /loan|qarz|borrow|capital|invest|sarmaya|hold advance/i;
+const ac_INCOME_PURPOSE_RE = /income|commission|discount received|interest received|rent received|scrap|misc income/i;
+function ac_isOtherIncome(p) {
+  if (!p || p.type !== "in" || p.status === "pending") return false;
+  if (p.accountId) return false;
+  if (p.category === "Dasti Advance") return false;
+  const txt = ((p.purpose || "") + " " + (p.notes || "") + " " + (p.ref || "") + " " + (p.accountName || ""));
+  if (ac_NON_INCOME_RE.test(txt)) return false;
+  if (p.category) return ac_INCOME_CATEGORIES.indexOf(p.category) >= 0;
+  return ac_INCOME_PURPOSE_RE.test((p.purpose || "") + " " + (p.notes || ""));
+}
+/* Cheque date rules: YYYY-MM-DD, due >= issue; future issue date is a
+   warning, not a block. Pure function so tests can call it directly. */
+function ac_validateChequeDates(issueDate, dueDate) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(issueDate || "")) return { ok: false, msg: "Issue date sahi tareekh (YYYY-MM-DD) me likhein." };
+  if (!re.test(dueDate || "")) return { ok: false, msg: "Due date sahi tareekh (YYYY-MM-DD) me likhein." };
+  if (dueDate < issueDate) return { ok: false, msg: "Due date issue date se pehle nahi ho sakti." };
+  if (issueDate > todayStr()) return { ok: true, warn: "Issue date aaj se aage hai — future date check karein." };
+  return { ok: true };
+}
 /* sale ko kholna: desktop bridge ka viewSaleModal ho to wahi, warna bill print */
 function ac_openSale(id) {
   if (typeof viewSaleModal === "function") { viewSaleModal(id); return; }
@@ -98,8 +171,9 @@ function ac_chequeAlertHtml() {
   const a = ac_chequeAlerts();
   if (!a.overdue.length && !a.dueSoon.length) return "";
   const row = (c, badge) => "<tr><td>" + fmtDate(c.dueDate) + "</td><td>" + esc(c.partyName || "") + "</td><td>" + esc(c.bank || "") + " • " + esc(c.chequeNo || "") + "</td><td class=\"num\">" + maskAmt(fmt(c.amount)) + "</td><td>" + badge + "</td></tr>";
+  const dueBadge = c => { const d = ac_daysBetween(todayStr(), c.dueDate); return d === null ? "Due date ghalat" : "Due in " + d + " days"; };
   const rows = a.overdue.map(c => row(c, "<span class=\"badge b-red\">Overdue</span>")).join("") +
-    a.dueSoon.map(c => row(c, "<span class=\"badge b-amber\">Due in " + ac_daysBetween(todayStr(), c.dueDate) + " days</span>")).join("");
+    a.dueSoon.map(c => row(c, "<span class=\"badge b-amber\">" + dueBadge(c) + "</span>")).join("");
   return "<div class=\"card mb\" style=\"border-left:4px solid " + (a.overdue.length ? "var(--red)" : "var(--amber)") + "\"><div class=\"toolbar\"><b>⏰ Cheques Due" + (a.overdue.length ? " — " + a.overdue.length + " overdue!" : "") + "</b><span style=\"flex:1\"></span><button class=\"btn btn-blue btn-sm\" onclick=\"go('accounting');ac_setTab('cheques')\">Open Cheque Register</button></div>" +
     "<table class=\"tbl\"><tr><th>Due Date</th><th>Party</th><th>Bank / Cheque No</th><th class=\"num\">Amount</th><th>Status</th></tr>" + rows + "</table></div>";
 }
@@ -152,9 +226,16 @@ function ac_saveCheque() {
   const partyType = ac_cqFormType;
   const party = partyType === "supplier" ? supById(partyId) : custById(partyId);
   const direction = partyType === "supplier" ? "out" : "in";
+  const dv = ac_validateChequeDates(issueDate, dueDate);
+  if (!dv.ok) { toast(dv.msg, "err"); return; }
+  if (dv.warn) toast(dv.warn);
+  const dup = ac_cheques().find(c => c.id !== ac_chequeEditId && (c.status === "pending" || c.status === "cleared") && (c.bank || "").trim().toLowerCase() === bank.toLowerCase() && (c.chequeNo || "").trim().toLowerCase() === chequeNo.toLowerCase());
+  if (dup) { toast("Is bank ka ye cheque number pehle se " + dup.status + " hai (" + (dup.partyName || "") + ") — duplicate cheque save nahi ho sakta.", "err"); return; }
   if (ac_chequeEditId) {
     const ch = ac_cheques().find(c => c.id === ac_chequeEditId);
     if (!ch || ch.status !== "pending") { closeModal(); return; }
+    const lp = DB.payments.find(x => x.id === ch.linkedPaymentId);
+    if (lp && typeof usr_lockCheck === "function" && !usr_lockCheck(lp, "payment")) return;
     ch.partyId = partyId; ch.partyName = party ? party.name : ""; ch.partyType = partyType;
     ch.bank = bank; ch.chequeNo = chequeNo; ch.amount = amount;
     ch.issueDate = issueDate; ch.dueDate = dueDate; ch.note = note; ch.direction = direction;
@@ -162,7 +243,7 @@ function ac_saveCheque() {
     const p = DB.payments.find(x => x.id === ch.linkedPaymentId);
     if (p) { p.amount = amount; p.date = issueDate; p.accountId = partyId; p.accountName = ch.partyName; p.ref = "Cheque " + chequeNo + " (" + bank + ")"; p.ts = Date.now(); p.type = direction; p.kind = partyType; p.purpose = direction === "in" ? "Cheque received (pending clear)" : "Cheque issued (pending clear)"; }
     log("Cheque updated", chequeNo + " " + fmt(amount) + " • " + ch.partyName);
-    saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Cheque update ho gaya.", "ok");
+    saveDB(); closeModal(); render(); toast("Cheque update ho gaya.", "ok");
     ac_chequeEditId = null;
     return;
   }
@@ -172,7 +253,7 @@ function ac_saveCheque() {
   ch.linkedPaymentId = p.id;
   DB.cheques.unshift(ch);
   log("Cheque " + (direction === "in" ? "received" : "issued"), chequeNo + " " + fmt(amount) + " • " + ch.partyName + " • due " + fmtDate(dueDate));
-  saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Cheque save ho gaya (pending). Linked receipt: " + p.no, "ok");
+  saveDB(); closeModal(); render(); toast("Cheque save ho gaya (pending). Linked receipt: " + p.no, "ok");
 }
 function ac_clearCheque(id) {
   if(typeof License!=="undefined" && !License.requireBilling()) return;
@@ -180,22 +261,25 @@ function ac_clearCheque(id) {
   const ch = ac_cheques().find(c => c.id === id);
   if (!ch || ch.status !== "pending") return;
   const p = DB.payments.find(x => x.id === ch.linkedPaymentId);
-  if (p) { p.status = "cleared"; p.ts = Date.now(); }
+  if (p && typeof usr_lockCheck === "function" && !usr_lockCheck(p, "payment")) return;
+  if (p) { p.status = "cleared"; p.clearedDate = todayStr(); p.ts = Date.now(); }
   ch.status = "cleared"; ch.clearedAt = Date.now(); ch.ts = Date.now();
   log("Cheque cleared", (ch.chequeNo || "") + " " + fmt(ch.amount) + " • " + ch.partyName);
-  saveDB(); maybeAutoBackup(); render(); toast("Cheque clear ho gaya — raqam bank me aa gayi.", "ok");
+  saveDB(); render(); toast("Cheque clear ho gaya — raqam bank me aa gayi.", "ok");
 }
 function ac_reverseCheque(id, status, verb) {
   if(typeof License!=="undefined" && !License.requireBilling()) return;
   if (!isAdmin()) { toast("Sirf Admin ye kar sakta hai.", "err"); return; }
   const ch = ac_cheques().find(c => c.id === id);
   if (!ch || ch.status !== "pending") return;
+  const lp = DB.payments.find(x => x.id === ch.linkedPaymentId);
+  if (lp && typeof usr_lockCheck === "function" && !usr_lockCheck(lp, "payment")) return;
   if (!confirm("Cheque " + (ch.chequeNo || "") + " (" + fmt(ch.amount) + ") " + verb + " karein?\n\nLinked payment reverse ho jayegi — khata pehle jaisa ho jayega.")) return;
   const pi = DB.payments.findIndex(x => x.id === ch.linkedPaymentId);
   if (pi >= 0) { recordDelete(DB.payments[pi].id); DB.payments.splice(pi, 1); }
   ch.status = status; ch.ts = Date.now();
   log("Cheque " + status, (ch.chequeNo || "") + " " + fmt(ch.amount) + " • " + ch.partyName);
-  saveDB(); maybeAutoBackup(); render(); toast("Cheque " + status + " — payment reverse ho gayi.", "ok");
+  saveDB(); render(); toast("Cheque " + status + " — payment reverse ho gayi.", "ok");
 }
 function ac_bounceCheque(id) { ac_reverseCheque(id, "bounced", "BOUNCE"); }
 function ac_returnCheque(id) { ac_reverseCheque(id, "returned", "RETURN (wapis)"); }
@@ -205,21 +289,32 @@ function ac_delCheque(id) {
   const i = ac_cheques().findIndex(c => c.id === id);
   if (i < 0) return;
   const ch = ac_cheques()[i];
-  if (!confirm("Cheque " + (ch.chequeNo || "") + " (" + fmt(ch.amount) + ") delete karein?" + (ch.status === "pending" ? "\n\nPending hai — linked payment bhi reverse ho jayegi." : ""))) return;
-  if (ch.status === "pending") {
+  const linkedPay = ch.linkedPaymentId ? DB.payments.find(x => x.id === ch.linkedPaymentId) : null;
+  if (linkedPay && typeof usr_lockCheck === "function" && !usr_lockCheck(linkedPay, "payment")) return;
+  if (!confirm("Cheque " + (ch.chequeNo || "") + " (" + fmt(ch.amount) + ") delete karein?" + (ch.status === "pending" ? "\n\nPending hai — linked payment bhi reverse ho jayegi." : ch.status === "cleared" ? "\n\n⚠ CLEARED cheque hai — linked payment bhi reverse ho jayegi (bank balance kam ho jayega, khata wapis barh jayega)." : ""))) return;
+  /* Pending AND cleared cheques both reverse their linked payment, so the
+     cheque register and bank/khata stay in agreement (M-S15). Bounced /
+     returned cheques already reversed theirs at bounce/return time. */
+  if (ch.status === "pending" || ch.status === "cleared") {
     const pi = DB.payments.findIndex(x => x.id === ch.linkedPaymentId);
     if (pi >= 0) { recordDelete(DB.payments[pi].id); DB.payments.splice(pi, 1); }
   }
   recordDelete(id); DB.cheques.splice(i, 1);
   log("Cheque deleted", (ch.chequeNo || "") + " " + fmt(ch.amount));
-  saveDB(); maybeAutoBackup(); render(); toast("Cheque delete ho gaya.", "ok");
+  saveDB(); render(); toast("Cheque delete ho gaya." + (ch.status === "cleared" ? " Cleared payment bhi reverse ho gayi." : ""), "ok");
 }
-/* base delPayment se hook: linked payment seedha delete ho to cheque 'returned' */
+/* base delPayment se hook: linked payment seedha delete ho to cheque 'returned'.
+   Cleared cheque bhi 'returned' hota hai — payment delete hone ke baad raqam
+   bank me nahi rahi, is liye cheque wapis 'pending' nahi ho sakta. Hook
+   delPayment ke BAAD chalta hai (payment pehle hi splice ho chuki, return
+   value ignore hoti hai), is liye delete rokna possible nahi — sirf cheque
+   ka dangling link saaf kiya jata hai. */
 function ac_onPaymentDeleted(payId) {
-  const ch = ac_cheques().find(c => c.linkedPaymentId === payId && c.status === "pending");
+  const ch = ac_cheques().find(c => c.linkedPaymentId === payId && (c.status === "pending" || c.status === "cleared"));
   if (!ch) return;
+  const wasCleared = ch.status === "cleared";
   ch.status = "returned"; ch.linkedPaymentId = null; ch.ts = Date.now();
-  log("Cheque returned (payment deleted)", (ch.chequeNo || "") + " • " + ch.partyName);
+  log("Cheque returned (" + (wasCleared ? "cleared " : "") + "payment deleted)", (ch.chequeNo || "") + " • " + ch.partyName);
 }
 function ac_cqSearch(el) { const pos = el.selectionStart; ac_cqQ = el.value; render(); keepSearchFocus("ac-cq-search", pos); }
 function ac_vCheques() {
@@ -239,6 +334,7 @@ function ac_vCheques() {
   const dueTxt = c => {
     if (c.status !== "pending") return "—";
     const d = ac_daysBetween(todayStr(), c.dueDate);
+    if (d === null) return "—";
     if (d < 0) return "<b style=\"color:var(--red)\">" + (-d) + " din overdue</b>";
     if (d === 0) return "<b style=\"color:var(--amber)\">Aaj due hai</b>";
     return d + " din baqi";
@@ -282,7 +378,14 @@ function ac_printCheques() {
    ===================================================================== */
 function ac_journalPartyOptions(sel) {
   const o = c => "<option value=\"" + c.id + "\"" + (sel === c.id ? " selected" : "") + ">" + esc(c.name) + "</option>";
-  return "<option value=\"CASH\"" + (sel === "CASH" ? " selected" : "") + ">💵 Cash in Hand</option>" +
+  /* Deleted party: keep it visible as a disabled selected option so an
+     edit does not silently rewrite From/To to CASH (browser defaults to
+     the first option). Saving with a deleted party is refused below. */
+  let missing = "";
+  if (sel && sel !== "CASH" && !custById(sel) && !supById(sel)) {
+    missing = "<option value=\"" + esc(sel) + "\" selected disabled>[deleted party]</option>";
+  }
+  return "<option value=\"CASH\"" + (sel === "CASH" ? " selected" : "") + ">💵 Cash in Hand</option>" + missing +
     "<optgroup label=\"Customers\">" + DB.customers.map(o).join("") + "</optgroup>" +
     "<optgroup label=\"Suppliers\">" + DB.suppliers.map(o).join("") + "</optgroup>";
 }
@@ -312,6 +415,8 @@ function ac_saveJournal() {
   const note = document.getElementById("ac-jr-note").value.trim();
   if (!from || !to) { toast("Dono accounts select karein.", "err"); return; }
   if (from === to) { toast("From aur To account alag hone chahiye.", "err"); return; }
+  const partyGone = id => id !== "CASH" && !custById(id) && !supById(id);
+  if (partyGone(from) || partyGone(to)) { toast("Party delete ho chuki hai — journal save nahi ho sakta. Pehle sahi party chunein.", "err"); return; }
   if (amount <= 0) { toast("Amount likhein.", "err"); return; }
   if (!note) { toast("Note likhein — kis liye transfer ho raha hai.", "err"); return; }
   if (ac_journalEditId) {
@@ -319,13 +424,13 @@ function ac_saveJournal() {
     if (!j) { closeModal(); return; }
     j.fromAccountId = from; j.toAccountId = to; j.amount = amount; j.date = date; j.note = note; j.ts = Date.now();
     log("Journal updated", fmt(amount) + " • " + ac_partyName(from) + " → " + ac_partyName(to));
-    saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Journal entry update ho gayi.", "ok");
+    saveDB(); closeModal(); render(); toast("Journal entry update ho gayi.", "ok");
     ac_journalEditId = null;
     return;
   }
   DB.journals.unshift({ id: uid("jrn"), date: date, fromAccountId: from, toAccountId: to, amount: amount, note: note, ts: Date.now() });
   log("Journal entry", fmt(amount) + " • " + ac_partyName(from) + " → " + ac_partyName(to));
-  saveDB(); maybeAutoBackup(); closeModal(); render(); toast("Journal entry save ho gayi.", "ok");
+  saveDB(); closeModal(); render(); toast("Journal entry save ho gayi.", "ok");
 }
 function ac_delJournal(id) {
   if(typeof License!=="undefined" && !License.requireBilling()) return;
@@ -336,7 +441,7 @@ function ac_delJournal(id) {
   if (!confirm("Journal entry (" + fmt(j.amount) + " • " + ac_partyName(j.fromAccountId) + " → " + ac_partyName(j.toAccountId) + ") delete karein?\n\nDono khaton ke balance khud pehle jaisay ho jayenge.")) return;
   recordDelete(id); DB.journals.splice(i, 1);
   log("Journal deleted", fmt(j.amount) + " • " + (j.note || ""));
-  saveDB(); maybeAutoBackup(); render(); toast("Journal entry delete ho gayi.", "ok");
+  saveDB(); render(); toast("Journal entry delete ho gayi.", "ok");
 }
 function ac_journalDetail(id) {
   const j = ac_journals().find(x => x.id === id);
@@ -403,8 +508,10 @@ function ac_cashBookData(date) {
   ac_journals().filter(j => j.date === date && (j.fromAccountId === "CASH" || j.toAccountId === "CASH")).forEach(j => rows.push({ ts: j.ts, kind: "journal", ref: "", d: "Journal — " + ac_partyName(j.fromAccountId) + " → " + ac_partyName(j.toAccountId) + (j.note ? " (" + j.note + ")" : ""), inn: j.toAccountId === "CASH" ? Number(j.amount) || 0 : 0, out: j.fromAccountId === "CASH" ? Number(j.amount) || 0 : 0, id: j.id }));
   rows.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const inT = ac_sum(rows, r => r.inn), outT = ac_sum(rows, r => r.out);
-  const bankIn = ac_sum(DB.payments.filter(p => p.date === date && p.status === "cleared" && p.method !== "cash" && p.type === "in"), p => p.amount) + ac_sum(DB.sales.filter(s => s.date === date), s => (Number(s.paid) || 0) - (Number(s.cashPaid) || 0));
-  const bankOut = ac_sum(DB.payments.filter(p => p.date === date && p.status === "cleared" && p.method !== "cash" && p.type === "out"), p => p.amount);
+  const bankIn = ac_sum(DB.payments.filter(p => ac_bankDate(p) === date && p.status === "cleared" && p.method !== "cash" && p.type === "in"), p => p.amount) + ac_sum(DB.sales.filter(s => s.date === date), s => (Number(s.paid) || 0) - (Number(s.cashPaid) || 0));
+  /* Bank out: cleared non-cash payments (cheques keyed on CLEAR date) +
+     non-cash purchase advances, dated by purchase date (M-M2). */
+  const bankOut = ac_sum(DB.payments.filter(p => ac_bankDate(p) === date && p.status === "cleared" && p.method !== "cash" && p.type === "out"), p => p.amount) + ac_sum(DB.purchases.filter(p => p.date === date && (p.advMethod || "cash") !== "cash"), p => p.advance);
   return { date: date, opening: opening, rows: rows, inTotal: inT, outTotal: outT, closing: opening + inT - outT, bankIn: bankIn, bankOut: bankOut };
 }
 function ac_cashRowClick(kind, id) {
@@ -416,15 +523,25 @@ function ac_cashRowClick(kind, id) {
 function ac_dateNav(curVar, val, prevFn, nextFn) {
   return "<button class=\"btn btn-ghost btn-sm\" onclick=\"" + prevFn + "\">‹ Pichhla din</button><span class=\"date-wrap\"><input type=\"date\" value=\"" + val + "\" onchange=\"" + curVar + "=this.value;render()\" style=\"width:auto\"></span><button class=\"btn btn-ghost btn-sm\" onclick=\"" + nextFn + "\">Agla din ›</button>";
 }
+function ac_cashSearch(el) { const pos = el.selectionStart; ac_cashQ = el.value; render(); keepSearchFocus("ac-cash-search", pos); }
+function ac_daySearch(el) { const pos = el.selectionStart; ac_dayQ = el.value; render(); keepSearchFocus("ac-day-search", pos); }
 function ac_vCashBook() {
   const d = ac_cashBookData(ac_cashDate);
+  const cq = (ac_cashQ || "").toLowerCase();
   let bal = d.opening;
-  const body = d.rows.map(r => {
+  /* running balance pehle poori list par ginain (sahi balance), phir filter karein */
+  const withBal = d.rows.map(r => {
     bal += (Number(r.inn) || 0) - (Number(r.out) || 0);
+    return { r: r, bal: bal };
+  });
+  const shown = withBal.filter(x => !cq || ((x.r.d || "") + " " + (x.r.ref || "") + " " + (x.r.kind || "")).toLowerCase().includes(cq));
+  const body = shown.map(x => {
+    const r = x.r;
     const lbl = r.kind === "sale" ? "Sale" : r.kind === "payment" ? "Payment" : r.kind === "purchase" ? "Purchase" : "Journal";
-    return "<tr style=\"cursor:pointer\" onclick=\"ac_cashRowClick('" + r.kind + "','" + r.id + "')\" title=\"Source record kholein\"><td>" + lbl + "</td><td>" + esc(r.d) + (r.ref ? "<div class=\"small\">" + esc(r.ref) + "</div>" : "") + "</td><td class=\"num\">" + (r.inn ? maskAmt(fmt(r.inn)) : "—") + "</td><td class=\"num\">" + (r.out ? maskAmt(fmt(r.out)) : "—") + "</td><td class=\"num\"><b>" + maskAmt(fmt(bal)) + "</b></td></tr>";
+    return "<tr style=\"cursor:pointer\" onclick=\"ac_cashRowClick('" + r.kind + "','" + r.id + "')\" title=\"Source record kholein\"><td>" + lbl + "</td><td>" + esc(r.d) + (r.ref ? "<div class=\"small\">" + esc(r.ref) + "</div>" : "") + "</td><td class=\"num\">" + (r.inn ? maskAmt(fmt(r.inn)) : "—") + "</td><td class=\"num\">" + (r.out ? maskAmt(fmt(r.out)) : "—") + "</td><td class=\"num\"><b>" + maskAmt(fmt(x.bal)) + "</b></td></tr>";
   }).join("");
   return "<div class=\"card mb\"><div class=\"toolbar\"><b>Cash Book</b>" + ac_dateNav("ac_cashDate", ac_cashDate, "ac_cashDate=ac_addDays(ac_cashDate,-1);render()", "ac_cashDate=ac_addDays(ac_cashDate,1);render()") +
+    "<input class=\"grow\" id=\"ac-cash-search\" placeholder=\"Search party / purpose / notes...\" value=\"" + esc(ac_cashQ) + "\" oninput=\"ac_cashSearch(this)\" autocomplete=\"off\">" +
     "<span style=\"flex:1\"></span><button class=\"btn btn-blue btn-sm\" onclick=\"ac_printCashBook()\">🖨 Print Cash Book</button></div>" +
     "<div class=\"grid4 mb\">" +
     "<div class=\"stat\"><div class=\"lbl\">Opening Cash</div><div class=\"val\">" + maskAmt(fmt(d.opening)) + "</div><div class=\"sub\">din ke shuru me</div></div>" +
@@ -432,10 +549,10 @@ function ac_vCashBook() {
     "<div class=\"stat red\"><div class=\"lbl\">Cash Out</div><div class=\"val\">" + maskAmt(fmt(d.outTotal)) + "</div><div class=\"sub\">aaj cash gaya</div></div>" +
     "<div class=\"stat green\"><div class=\"lbl\">Closing Cash</div><div class=\"val\">" + maskAmt(fmt(d.closing)) + "</div><div class=\"sub\">opening + in − out</div></div></div>" +
     "<p class=\"small\">Bank / Online / Cheque movement (cash nahi — sirf maloomat): <b>In " + maskAmt(fmt(d.bankIn)) + "</b> • <b>Out " + maskAmt(fmt(d.bankOut)) + "</b></p>" +
-    (d.rows.length ? "<table class=\"tbl\"><tr><th>Type</th><th>Detail (click karke source kholein)</th><th class=\"num\">Cash In</th><th class=\"num\">Cash Out</th><th class=\"num\">Balance</th></tr>" +
+    (shown.length ? "<table class=\"tbl\"><tr><th>Type</th><th>Detail (click karke source kholein)</th><th class=\"num\">Cash In</th><th class=\"num\">Cash Out</th><th class=\"num\">Balance</th></tr>" +
       "<tr><td colspan=\"2\"><b>Opening Cash</b></td><td class=\"num\">—</td><td class=\"num\">—</td><td class=\"num\"><b>" + maskAmt(fmt(d.opening)) + "</b></td></tr>" + body +
       "<tr><td colspan=\"2\"><b>Total — " + fmtDate(d.date) + "</b></td><td class=\"num\"><b>" + maskAmt(fmt(d.inTotal)) + "</b></td><td class=\"num\"><b>" + maskAmt(fmt(d.outTotal)) + "</b></td><td class=\"num\"><b>" + maskAmt(fmt(d.closing)) + "</b></td></tr></table>"
-      : "<div class=\"empty\"><div class=\"big\">💵</div>Is din koi cash movement nahi. Opening: <b>" + maskAmt(fmt(d.opening)) + "</b> — Closing: <b>" + maskAmt(fmt(d.closing)) + "</b></div>") + "</div>";
+      : (cq ? "<div class=\"empty\">Is search mein koi entry nahi mili.</div>" : "<div class=\"empty\"><div class=\"big\">💵</div>Is din koi cash movement nahi. Opening: <b>" + maskAmt(fmt(d.opening)) + "</b> — Closing: <b>" + maskAmt(fmt(d.closing)) + "</b></div>")) + "</div>";
 }
 function ac_printCashBook() {
   const d = ac_cashBookData(ac_cashDate);
@@ -455,7 +572,7 @@ function ac_dayBookData(date) {
   const evs = [];
   DB.sales.filter(s => s.date === date).forEach(s => evs.push({ ts: s.ts, kind: "sale", ref: s.no, d: "Sale — " + (s.customerName || "Walk-in") + " (" + (s.items || []).length + " items)", amt: Number(s.total) || 0, tag: s.method === "credit" ? "Credit" : "Cash/Bank", id: s.id }));
   DB.purchases.filter(o => o.date === date).forEach(o => evs.push({ ts: o.ts, kind: "purchase", ref: o.invoiceRef || "", d: "Purchase — " + (o.supplier || "") + " (advance " + fmt(o.advance || 0) + ")", amt: Number(o.total) || 0, tag: o.status || "", id: o.id }));
-  DB.payments.filter(p => p.date === date).forEach(p => evs.push({ ts: p.ts, kind: "payment", ref: p.no, d: (p.type === "in" ? "Payment In — " : "Payment Out — ") + (p.accountName || "—") + (p.category ? " • " + p.category : "") + (p.method === "cheque" ? " • Cheque" : ""), amt: Number(p.amount) || 0, tag: p.status === "pending" ? "Pending" : p.method, dir: p.type, id: p.id }));
+  DB.payments.filter(p => p.date === date).forEach(p => evs.push({ ts: p.ts, kind: "payment", ref: p.no, d: (p.type === "in" ? "Payment In — " : "Payment Out — ") + (p.accountName || "—") + (p.category ? " • " + p.category : "") + (p.purpose ? " • " + p.purpose : "") + (p.method === "cheque" ? " • Cheque" : ""), amt: Number(p.amount) || 0, tag: p.status === "pending" ? "Pending" : p.method, dir: p.type, id: p.id }));
   ac_journals().filter(j => j.date === date).forEach(j => evs.push({ ts: j.ts, kind: "journal", ref: "", d: "Journal — " + ac_partyName(j.fromAccountId) + " → " + ac_partyName(j.toAccountId) + (j.note ? " (" + j.note + ")" : ""), amt: Number(j.amount) || 0, tag: "Transfer", id: j.id }));
   evs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
   const sales = DB.sales.filter(s => s.date === date);
@@ -463,7 +580,7 @@ function ac_dayBookData(date) {
   const pend = DB.payments.filter(p => p.date === date && p.status === "pending");
   return {
     date: date, events: evs,
-    cashSale: ac_sum(sales.filter(s => s.method !== "credit"), s => s.total),
+    cashSale: ac_sum(sales.filter(s => s.method !== "credit"), s => s.cashPaid),
     creditSale: ac_sum(sales.filter(s => s.method === "credit"), s => s.total),
     cashReceived: ac_sum(sales, s => s.cashPaid),
     purchaseTotal: ac_sum(DB.purchases.filter(o => o.date === date), o => o.total),
@@ -478,6 +595,8 @@ function ac_dayBookData(date) {
 }
 function ac_vDayBook() {
   const d = ac_dayBookData(ac_dayDate);
+  const dq = (ac_dayQ || "").toLowerCase();
+  const evs = d.events.filter(e => !dq || ((e.d || "") + " " + (e.ref || "") + " " + (e.kind || "")).toLowerCase().includes(dq));
   const tagBadge = (kind, tag, dir) => {
     if (kind === "sale") return tag === "Credit" ? "<span class=\"badge b-blue\">Credit</span>" : "<span class=\"badge b-green\">Cash/Bank</span>";
     if (kind === "payment") return tag === "Pending" ? "<span class=\"badge b-amber\">Pending</span>" : (dir === "in" ? "<span class=\"badge b-green\">In • " + esc(tag) + "</span>" : "<span class=\"badge b-amber\">Out • " + esc(tag) + "</span>");
@@ -486,6 +605,7 @@ function ac_vDayBook() {
   };
   const kindLbl = k => k === "sale" ? "Sale" : k === "purchase" ? "Purchase" : k === "payment" ? "Payment" : "Journal";
   return "<div class=\"card mb\"><div class=\"toolbar\"><b>Day Book</b>" + ac_dateNav("ac_dayDate", ac_dayDate, "ac_dayDate=ac_addDays(ac_dayDate,-1);render()", "ac_dayDate=ac_addDays(ac_dayDate,1);render()") +
+    "<input class=\"grow\" id=\"ac-day-search\" placeholder=\"Search party / purpose / notes...\" value=\"" + esc(ac_dayQ) + "\" oninput=\"ac_daySearch(this)\" autocomplete=\"off\">" +
     "<span style=\"flex:1\"></span><button class=\"btn btn-blue btn-sm\" onclick=\"ac_printDayBook()\">🖨 Print Day Book</button></div>" +
     "<div class=\"grid4 mb\">" +
     "<div class=\"stat green\"><div class=\"lbl\">Cash / Bank Sale</div><div class=\"val\">" + maskAmt(fmt(d.cashSale)) + "</div><div class=\"sub\">counter par cash mila: " + maskAmt(fmt(d.cashReceived)) + "</div></div>" +
@@ -497,9 +617,9 @@ function ac_vDayBook() {
     "<div class=\"stat\"><div class=\"lbl\">Payments Out</div><div class=\"val\">" + maskAmt(fmt(d.payOut)) + "</div><div class=\"sub\">cleared" + (d.pendOut ? " • pending " + maskAmt(fmt(d.pendOut)) : "") + "</div></div>" +
     "<div class=\"stat\"><div class=\"lbl\">Shop Kharcha</div><div class=\"val\">" + maskAmt(fmt(d.shopExp)) + "</div><div class=\"sub\">dukaan ka kharcha</div></div>" +
     "<div class=\"stat\"><div class=\"lbl\">Home Kharcha</div><div class=\"val\">" + maskAmt(fmt(d.homeExp)) + "</div><div class=\"sub\">ghar ka kharcha (drawings)</div></div></div>" +
-    (d.events.length ? "<table class=\"tbl\"><tr><th>Type</th><th>Detail (click karke kholein)</th><th>Ref</th><th></th><th class=\"num\">Amount</th></tr>" +
-      d.events.map(e => "<tr style=\"cursor:pointer\" onclick=\"ac_cashRowClick('" + e.kind + "','" + e.id + "')\" title=\"Source record kholein\"><td>" + kindLbl(e.kind) + "</td><td>" + esc(e.d) + "</td><td>" + esc(e.ref || "—") + "</td><td>" + tagBadge(e.kind, e.tag, e.dir) + "</td><td class=\"num\">" + maskAmt(fmt(e.amt)) + "</td></tr>").join("") + "</table>"
-      : "<div class=\"empty\"><div class=\"big\">📅</div>Is din koi entry nahi.</div>") + "</div>";
+    (evs.length ? "<table class=\"tbl\"><tr><th>Type</th><th>Detail (click karke kholein)</th><th>Ref</th><th></th><th class=\"num\">Amount</th></tr>" +
+      evs.map(e => "<tr style=\"cursor:pointer\" onclick=\"ac_cashRowClick('" + e.kind + "','" + e.id + "')\" title=\"Source record kholein\"><td>" + kindLbl(e.kind) + "</td><td>" + esc(e.d) + "</td><td>" + esc(e.ref || "—") + "</td><td>" + tagBadge(e.kind, e.tag, e.dir) + "</td><td class=\"num\">" + maskAmt(fmt(e.amt)) + "</td></tr>").join("") + "</table>"
+      : (dq ? "<div class=\"empty\">Is search mein koi entry nahi mili.</div>" : "<div class=\"empty\"><div class=\"big\">📅</div>Is din koi entry nahi.</div>")) + "</div>";
 }
 function ac_printDayBook() {
   const d = ac_dayBookData(ac_dayDate);
@@ -542,10 +662,18 @@ function ac_bankBalanceAsOf(date) {
   let b = 0;
   DB.sales.forEach(s => { if ((s.date || "") <= date) b += (Number(s.paid) || 0) - (Number(s.cashPaid) || 0); });
   DB.payments.forEach(p => {
-    if ((p.date || "") > date || p.status !== "cleared") return;
+    if (p.status !== "cleared") return;
+    if ((ac_bankDate(p) || "") > date) return;
     if (p.method === "bank" || p.method === "online" || p.method === "cheque") b += p.type === "in" ? Number(p.amount) || 0 : -(Number(p.amount) || 0);
   });
+  /* Non-cash purchase advances are bank money out, dated by purchase
+     date — cash-only handling used to ignore them (M-M2). */
+  DB.purchases.forEach(o => { if ((o.date || "") <= date && (o.advMethod || "cash") !== "cash") b -= Number(o.advance) || 0; });
   return Math.round(b);
+}
+function ac_isBatchExpired(b, date) {
+  const e = (b && b.expiry) || "";
+  return /^\d{4}-\d{2}-\d{2}$/.test(e) && e < (date || todayStr());
 }
 function ac_stockValueAsOf(date) {
   let val = 0;
@@ -557,13 +685,24 @@ function ac_stockValueAsOf(date) {
       if ((o.date || "") <= date || o.noStockAdd) return;
       (o.items || []).forEach(it => { if (String(it.name || "").toLowerCase() === nm) q -= Number(it.recQty) || 0; });
     });
+    /* Expired batches hold no saleable value: when batch detail exists,
+       subtract the qty sitting in batches already expired as of `date`
+       (expired batches never sell via FEFO, so their qty is stable).
+       No batches -> fall back to the reconstructed qty as before. */
+    if (q > 0 && (p.batches || []).length) {
+      const expQ = (p.batches || []).reduce((a, b) => a + (ac_isBatchExpired(b, date) ? (Number(b.qty) || 0) : 0), 0);
+      q = Math.max(0, q - expQ);
+    }
     if (q > 0) val += q * (Number(p.cost) || 0);
   });
   return Math.round(val);
 }
 function ac_dastiAsOf(date) {
-  const out = ac_sum(DB.payments.filter(p => (p.date || "") <= date && p.status !== "pending" && p.category === "Dasti Advance" && p.type === "out"), p => p.amount);
-  const inn = ac_sum(DB.payments.filter(p => (p.date || "") <= date && p.status !== "pending" && p.category === "Dasti Advance" && p.type === "in"), p => p.amount);
+  /* Account-linked Dasti already sits inside custBalance / supBalance —
+     counting it here as well double-counts it in the trial balance (C9).
+     Only unlinked (walk-in / no-account) Dasti is a standalone asset. */
+  const out = ac_sum(DB.payments.filter(p => (p.date || "") <= date && p.status !== "pending" && p.category === "Dasti Advance" && p.type === "out" && !p.accountId), p => p.amount);
+  const inn = ac_sum(DB.payments.filter(p => (p.date || "") <= date && p.status !== "pending" && p.category === "Dasti Advance" && p.type === "in" && !p.accountId), p => p.amount);
   return out - inn;
 }
 function ac_pendingChequesAsOf(date) {
@@ -608,16 +747,27 @@ function ac_balanceSheet(date) {
 }
 function ac_plData(from, to) {
   const sales = DB.sales.filter(s => s.date >= from && s.date <= to);
-  const salesTotal = ac_sum(sales, s => s.total);
-  let cogs = 0;
-  sales.forEach(s => (s.items || []).forEach(it => { cogs += (Number(it.qty) || 0) * (Number(it.cost) || 0); }));
+  /* Per-item amounts are rounded ONCE and reused for sales, COGS and
+     gross, so Sales − COGS = Gross exactly (previously sales used the
+     stored rounded total while gross used unrounded qty*(rate−cost),
+     drifting ~Rs 0.50/invoice). it.amount is the line amount rounded
+     at save time; fall back to round(qty*rate) when it is missing. */
+  let salesTotal = 0, cogs = 0, gross = 0;
+  sales.forEach(s => {
+    const items = s.items || [];
+    const amt = items.reduce((a, it) => a + (Number(it.amount) || Math.round((Number(it.qty) || 0) * (Number(it.rate) || 0))), 0);
+    const cost = items.reduce((a, it) => a + Math.round((Number(it.qty) || 0) * (Number(it.cost) || 0)), 0);
+    const disc = Number(s.discount) || 0;
+    salesTotal += amt - disc;
+    cogs += cost;
+    gross += (amt - disc) - cost;
+  });
   const disc = ac_sum(sales, s => s.discount);
-  const gross = Math.round(sales.reduce((a, s) => a + saleProfit(s), 0));
   const pays = DB.payments.filter(p => p.date >= from && p.date <= to && p.status !== "pending");
   const shopExp = ac_sum(pays.filter(p => p.type === "out" && p.expFor === "Shop" && p.category !== "Dasti Advance"), p => p.amount);
   const homeExp = ac_sum(pays.filter(p => p.type === "out" && p.expFor === "Home" && p.category !== "Dasti Advance"), p => p.amount);
-  const otherIncome = ac_sum(pays.filter(p => p.type === "in" && !p.accountId && !p.category), p => p.amount);
-  return { from: from, to: to, bills: sales.length, salesTotal: salesTotal, cogs: Math.round(cogs), disc: disc, gross: gross, otherIncome: otherIncome, shopExp: shopExp, homeExp: homeExp, net: gross + otherIncome - shopExp };
+  const otherIncome = ac_sum(pays.filter(ac_isOtherIncome), p => p.amount);
+  return { from: from, to: to, bills: sales.length, salesTotal: Math.round(salesTotal), cogs: Math.round(cogs), disc: disc, gross: Math.round(gross), otherIncome: otherIncome, shopExp: shopExp, homeExp: homeExp, net: Math.round(gross) + otherIncome - shopExp };
 }
 function ac_vTrialBalance() {
   const tb = ac_trialBalance(ac_tbDate);
@@ -703,7 +853,7 @@ function ac_vPL() {
     "<tr><td>Sales (total)</td><td class=\"num\">" + maskAmt(fmt(pl.salesTotal)) + "</td></tr>" +
     "<tr><td>Less: Cost of Goods Sold (COGS)</td><td class=\"num\">(" + maskAmt(fmt(pl.cogs)) + ")</td></tr>" +
     "<tr><td><b>Gross Profit</b></td><td class=\"num\"><b>" + maskAmt(fmt(pl.gross)) + "</b></td></tr>" +
-    "<tr><td>Add: Other income (unlinked receipts)</td><td class=\"num\">" + maskAmt(fmt(pl.otherIncome)) + "</td></tr>" +
+    "<tr><td>Add: Other income (marked income only — loans / capital / advances excluded)</td><td class=\"num\">" + maskAmt(fmt(pl.otherIncome)) + "</td></tr>" +
     "<tr><td>Less: Shop expenses</td><td class=\"num\">(" + maskAmt(fmt(pl.shopExp)) + ")</td></tr>" +
     "<tr><td><b>Net Profit / (Loss)</b></td><td class=\"num\"><b>" + maskAmt(fmt(pl.net)) + "</b></td></tr>" +
     "<tr><td>Home expenses (owner drawings — net profit se bahar)</td><td class=\"num\">" + maskAmt(fmt(pl.homeExp)) + "</td></tr></table>" +
@@ -813,6 +963,10 @@ function ac_printProfitSheet() {
    7. AREA LEDGER + PAYABLE / RECEIVABLE
    (WS5 owns the Accounts list-view filters; this module owns the
    ledger/report views. No duplication: no account CRUD here.)
+   Areas group by canonical key ac_normArea(village) — all spellings of
+   one chak collapse to one group; the group label is the most common
+   raw spelling in the group. Look-alikes (a173tda, 173atda, bare 173,
+   512 vs 512tda) are NEVER auto-merged.
    ===================================================================== */
 function ac_partyLastEntry(id, isSupplier, name) {
   let m = 0;
@@ -824,13 +978,17 @@ function ac_partyLastEntry(id, isSupplier, name) {
 }
 function ac_areaLedgerData() {
   const rows = [];
-  DB.customers.forEach(c => rows.push({ id: c.id, name: c.name, type: "customer", area: (c.village || "").trim() || "— No area —", accType: c.accType || "regular", ledgerType: c.ledgerType || "regular", balance: custBalance(c), last: ac_partyLastEntry(c.id, false) }));
-  DB.suppliers.forEach(s => rows.push({ id: s.id, name: s.name, type: "supplier", area: (s.village || "").trim() || "— No area —", accType: "", ledgerType: "", balance: supBalance(s), last: ac_partyLastEntry(s.id, true, s.name) }));
-  const areas = [...new Set(rows.map(r => r.area))].sort();
+  DB.customers.forEach(c => rows.push({ id: c.id, name: c.name, type: "customer", area: (c.village || "").trim() || "— No area —", areaRaw: (c.village || "").trim(), areaKey: ac_normArea(c.village), accType: c.accType || "regular", ledgerType: c.ledgerType || "regular", balance: custBalance(c), last: ac_partyLastEntry(c.id, false) }));
+  DB.suppliers.forEach(s => rows.push({ id: s.id, name: s.name, type: "supplier", area: (s.village || "").trim() || "— No area —", areaRaw: (s.village || "").trim(), areaKey: ac_normArea(s.village), accType: "", ledgerType: "", balance: supBalance(s), last: ac_partyLastEntry(s.id, true, s.name) }));
+  /* Area dropdown lists canonical groups (most common spelling as the
+     label), not every raw spelling. */
+  const areaMap = {};
+  rows.forEach(r => { (areaMap[r.areaKey] = areaMap[r.areaKey] || []).push(r); });
+  const areas = Object.keys(areaMap).map(k => ({ key: k, label: ac_areaLabel(areaMap[k]) })).sort((a, b) => a.label.localeCompare(b.label));
   const q = ac_areaQ.trim().toLowerCase();
   let list = rows.filter(r => {
     if (ac_areaType !== "all" && r.type !== ac_areaType) return false;
-    if (ac_areaFilter !== "all" && r.area !== ac_areaFilter) return false;
+    if (ac_areaFilter !== "all" && r.areaKey !== ac_areaFilter) return false;
     if (!ac_areaZero && r.balance === 0) return false;
     if (q && !((r.name + " " + r.area).toLowerCase().includes(q))) return false;
     return true;
@@ -839,16 +997,16 @@ function ac_areaLedgerData() {
   else if (ac_areaSort === "last") list.sort((a, b) => (b.last || 0) - (a.last || 0));
   else list.sort((a, b) => a.name.localeCompare(b.name));
   const groups = {};
-  list.forEach(r => { (groups[r.area] = groups[r.area] || []).push(r); });
+  list.forEach(r => { (groups[r.areaKey] = groups[r.areaKey] || []).push(r); });
   /* Har area ke alag totals: receivable (customers se lena) aur payable
      (suppliers ko dena) kabhi ek "total" me nahi milaye jate — wo do alag
      cheezein hain. Net = receivable − payable, sirf "Net" label ke saath.
      `total` (sab balances ka sum) sirf sort key ke liye rehta hai. */
-  const gList = Object.keys(groups).map(a => {
-    const rs = groups[a];
+  const gList = Object.keys(groups).map(k => {
+    const rs = groups[k];
     const recv = rs.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
     const pay = rs.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
-    return { area: a, rows: rs, total: rs.reduce((x, r) => x + r.balance, 0), recv: recv, pay: pay, net: recv - pay };
+    return { area: ac_areaLabel(rs), key: k, rows: rs, total: rs.reduce((x, r) => x + r.balance, 0), recv: recv, pay: pay, net: recv - pay };
   }).sort((a, b) => b.total - a.total);
   const recvTotal = list.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
   const payTotal = list.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
@@ -865,7 +1023,7 @@ function ac_vAreaLedger() {
     g.rows.map(r => "<tr><td>" + accLink(r.id, r.name) + "</td><td>" + (r.type === "customer" ? "<span class=\"badge b-blue\">Customer</span>" : "<span class=\"badge b-amber\">Supplier</span>") + "</td><td>" + (r.last ? fmtDateTime(r.last) : "—") + "</td><td class=\"num\"><b style=\"color:" + (r.balance > 0 ? "var(--red)" : r.balance < 0 ? "var(--green)" : "inherit") + "\">" + maskAmt(fmt(r.balance)) + "</b></td></tr>").join("") + "</table></div>").join("");
   return "<div class=\"card mb\"><div class=\"toolbar\"><b>Area Ledger</b>" +
     "<select onchange=\"ac_areaType=this.value;render()\" style=\"width:auto\"><option value=\"all\"" + (ac_areaType === "all" ? " selected" : "") + ">All parties</option><option value=\"customer\"" + (ac_areaType === "customer" ? " selected" : "") + ">Customers</option><option value=\"supplier\"" + (ac_areaType === "supplier" ? " selected" : "") + ">Suppliers</option></select>" +
-    "<select onchange=\"ac_areaFilter=this.value;render()\" style=\"width:auto\"><option value=\"all\">All areas</option>" + d.areas.map(a => "<option value=\"" + esc(a) + "\"" + (ac_areaFilter === a ? " selected" : "") + ">" + esc(a) + "</option>").join("") + "</select>" +
+    "<select onchange=\"ac_areaFilter=this.value;render()\" style=\"width:auto\"><option value=\"all\">All areas</option>" + d.areas.map(a => "<option value=\"" + esc(a.key) + "\"" + (ac_areaFilter === a.key ? " selected" : "") + ">" + esc(a.label) + "</option>").join("") + "</select>" +
     "<select onchange=\"ac_areaSort=this.value;render()\" style=\"width:auto\"><option value=\"amount\"" + (ac_areaSort === "amount" ? " selected" : "") + ">Sort: Amount (high → low)</option><option value=\"last\"" + (ac_areaSort === "last" ? " selected" : "") + ">Sort: Last entry (recent first)</option><option value=\"name\"" + (ac_areaSort === "name" ? " selected" : "") + ">Sort: Name (A → Z)</option></select>" +
     "<label class=\"small\"><input type=\"checkbox\" " + (ac_areaZero ? "checked" : "") + " onchange=\"ac_areaZero=this.checked;render()\"> Zero balances</label>" +
     "<input class=\"grow\" id=\"ac-area-search\" placeholder=\"Party / area search...\" value=\"" + esc(ac_areaQ) + "\" oninput=\"ac_areaSearch(this)\" autocomplete=\"off\">" +
@@ -885,22 +1043,25 @@ function ac_printAreaLedger() {
 }
 function ac_payRecvData() {
   let rows = [];
-  if (ac_prTab === "recv") DB.customers.forEach(c => { const b = custBalance(c); if (b > 0) rows.push({ id: c.id, name: c.name, type: "customer", area: (c.village || "").trim() || "— No area —", accType: c.accType || "regular", ledgerType: c.ledgerType || "regular", balance: b, last: ac_partyLastEntry(c.id, false) }); });
-  if (ac_prTab === "pay") DB.suppliers.forEach(s => { const b = supBalance(s); if (b > 0) rows.push({ id: s.id, name: s.name, type: "supplier", area: (s.village || "").trim() || "— No area —", accType: "", ledgerType: "", balance: b, last: ac_partyLastEntry(s.id, true, s.name) }); });
+  if (ac_prTab === "recv") DB.customers.forEach(c => { const b = custBalance(c); if (b > 0) rows.push({ id: c.id, name: c.name, type: "customer", area: (c.village || "").trim() || "— No area —", areaRaw: (c.village || "").trim(), areaKey: ac_normArea(c.village), accType: c.accType || "regular", ledgerType: c.ledgerType || "regular", balance: b, last: ac_partyLastEntry(c.id, false) }); });
+  if (ac_prTab === "pay") DB.suppliers.forEach(s => { const b = supBalance(s); if (b > 0) rows.push({ id: s.id, name: s.name, type: "supplier", area: (s.village || "").trim() || "— No area —", areaRaw: (s.village || "").trim(), areaKey: ac_normArea(s.village), accType: "", ledgerType: "", balance: b, last: ac_partyLastEntry(s.id, true, s.name) }); });
   if (ac_prTab === "adv") {
-    DB.customers.forEach(c => { const b = custBalance(c); if (b < 0) rows.push({ id: c.id, name: c.name, type: "customer", area: (c.village || "").trim() || "— No area —", accType: c.accType || "regular", ledgerType: c.ledgerType || "regular", balance: -b, last: ac_partyLastEntry(c.id, false) }); });
-    DB.suppliers.forEach(s => { const b = supBalance(s); if (b < 0) rows.push({ id: s.id, name: s.name, type: "supplier", area: (s.village || "").trim() || "— No area —", accType: "", ledgerType: "", balance: -b, last: ac_partyLastEntry(s.id, true, s.name) }); });
+    DB.customers.forEach(c => { const b = custBalance(c); if (b < 0) rows.push({ id: c.id, name: c.name, type: "customer", area: (c.village || "").trim() || "— No area —", areaRaw: (c.village || "").trim(), areaKey: ac_normArea(c.village), accType: c.accType || "regular", ledgerType: c.ledgerType || "regular", balance: -b, last: ac_partyLastEntry(c.id, false) }); });
+    DB.suppliers.forEach(s => { const b = supBalance(s); if (b < 0) rows.push({ id: s.id, name: s.name, type: "supplier", area: (s.village || "").trim() || "— No area —", areaRaw: (s.village || "").trim(), areaKey: ac_normArea(s.village), accType: "", ledgerType: "", balance: -b, last: ac_partyLastEntry(s.id, true, s.name) }); });
   }
   const q = ac_prQ.trim().toLowerCase();
   rows = rows.filter(r => {
     if (ac_prAccType !== "all" && r.type === "customer" && r.accType !== ac_prAccType) return false;
     if (ac_prLedgerType !== "all" && r.type === "customer" && r.ledgerType !== ac_prLedgerType) return false;
-    if (ac_prArea !== "all" && r.area !== ac_prArea) return false;
+    if (ac_prArea !== "all" && r.areaKey !== ac_prArea) return false;
     if (q && !((r.name + " " + r.area).toLowerCase().includes(q))) return false;
     return true;
   });
   rows.sort((a, b) => b.balance - a.balance);
-  const areas = [...new Set(DB.customers.concat(DB.suppliers).map(x => (x.village || "").trim() || "— No area —"))].sort();
+  /* Canonical area groups for the dropdown (same rule as the area ledger). */
+  const areaMap = {};
+  DB.customers.concat(DB.suppliers).forEach(x => { const k = ac_normArea(x.village); (areaMap[k] = areaMap[k] || []).push({ areaRaw: (x.village || "").trim() }); });
+  const areas = Object.keys(areaMap).map(k => ({ key: k, label: ac_areaLabel(areaMap[k]) })).sort((a, b) => a.label.localeCompare(b.label));
   return { rows: rows, total: ac_sum(rows, r => r.balance), areas: areas };
 }
 function ac_prSearch(el) { const pos = el.selectionStart; ac_prQ = el.value; render(); keepSearchFocus("ac-pr-search", pos); }
@@ -915,7 +1076,7 @@ function ac_vPayRecv() {
     "<div class=\"toolbar\">" +
     "<select onchange=\"ac_prAccType=this.value;render()\" style=\"width:auto\"><option value=\"all\"" + (ac_prAccType === "all" ? " selected" : "") + ">All account types</option><option value=\"regular\"" + (ac_prAccType === "regular" ? " selected" : "") + ">Regular</option><option value=\"credit\"" + (ac_prAccType === "credit" ? " selected" : "") + ">Credit</option></select>" +
     "<select onchange=\"ac_prLedgerType=this.value;render()\" style=\"width:auto\"><option value=\"all\"" + (ac_prLedgerType === "all" ? " selected" : "") + ">All ledger types</option><option value=\"regular\"" + (ac_prLedgerType === "regular" ? " selected" : "") + ">Regular ledger</option><option value=\"season\"" + (ac_prLedgerType === "season" ? " selected" : "") + ">Season ledger</option></select>" +
-    "<select onchange=\"ac_prArea=this.value;render()\" style=\"width:auto\"><option value=\"all\">All areas</option>" + d.areas.map(a => "<option value=\"" + esc(a) + "\"" + (ac_prArea === a ? " selected" : "") + ">" + esc(a) + "</option>").join("") + "</select>" +
+    "<select onchange=\"ac_prArea=this.value;render()\" style=\"width:auto\"><option value=\"all\">All areas</option>" + d.areas.map(a => "<option value=\"" + esc(a.key) + "\"" + (ac_prArea === a.key ? " selected" : "") + ">" + esc(a.label) + "</option>").join("") + "</select>" +
     "<input class=\"grow\" id=\"ac-pr-search\" placeholder=\"Party / area search...\" value=\"" + esc(ac_prQ) + "\" oninput=\"ac_prSearch(this)\" autocomplete=\"off\"></div>" +
     "<div class=\"grid3 mb\"><div class=\"stat\"><div class=\"lbl\">" + title + "</div><div class=\"val\">" + maskAmt(fmt(d.total)) + "</div><div class=\"sub\">" + d.rows.length + " parties</div></div></div>" +
     (d.rows.length ? "<table class=\"tbl\"><tr><th>Party</th><th>Area</th><th>Account Type</th><th>Last Entry</th><th class=\"num\">Balance</th></tr>" +

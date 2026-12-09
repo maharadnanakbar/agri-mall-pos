@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.2: dynamic statusbar version
-    ok('statusbar shows v1.3.0-desktop', html.indexOf('v1.3.0-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.1-desktop', html.indexOf('v1.3.1-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -268,6 +268,34 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       doc.dispatchEvent(ev);
       ok('Ctrl+K focuses global search', doc.activeElement === gse);
     } else ok('Ctrl+K focuses global search (no gsearch in test dom)', false);
+    // v1.3.1: shortcut reorganization — Alt+number removed, F-keys the one scheme
+    ok('Alt+number branch removed from bridge', html.indexOf('VIEW_KEYS') < 0);
+    ok('Alt+H still works (not removed with Alt+number)', html.indexOf("toLowerCase()==='h'") >= 0);
+    // functional: Alt+3 / Alt+9 must NOT navigate (used to go to payments/accounts)
+    window.go('sales'); await wait(300);
+    doc.dispatchEvent(new window.KeyboardEvent('keydown', {key:'3', altKey:true, bubbles:true, cancelable:true}));
+    await wait(100);
+    ok('Alt+3 does not navigate', window.eval('currentView') === 'sales');
+    doc.dispatchEvent(new window.KeyboardEvent('keydown', {key:'9', altKey:true, bubbles:true, cancelable:true}));
+    await wait(100);
+    ok('Alt+9 does not navigate', window.eval('currentView') === 'sales');
+    // functional: F-keys still navigate
+    doc.dispatchEvent(new window.KeyboardEvent('keydown', {key:'F2', bubbles:true, cancelable:true}));
+    await wait(100);
+    ok('F2 navigates to New Sale', window.eval('currentView') === 'newsale');
+    doc.dispatchEvent(new window.KeyboardEvent('keydown', {key:'F5', bubbles:true, cancelable:true}));
+    await wait(100);
+    ok('F5 navigates to Inventory', window.eval('currentView') === 'inventory');
+    doc.dispatchEvent(new window.KeyboardEvent('keydown', {key:'F11', bubbles:true, cancelable:true}));
+    await wait(100);
+    ok('F11 navigates to Recovery', window.eval('currentView') === 'recovery');
+    // sidebar F-key badges: every F-key item badged, non-F-key items not
+    const _hints = doc.querySelectorAll('.kbd-hint');
+    ok('sidebar shows 11 F-key badges', _hints.length === 11, 'found ' + _hints.length);
+    const _hint = (id) => { const el = doc.getElementById('nav-'+id); return el ? (el.querySelector('.kbd-hint')||{}).textContent : null; };
+    ok('badge F1 Dashboard / F2 New Sale', _hint('dashboard') === 'F1' && _hint('newsale') === 'F2');
+    ok('badge F11 Recovery', _hint('recovery') === 'F11');
+    ok('no badge on non-F-key items', _hint('warehouse') == null && _hint('logs') == null && _hint('guide') == null);
     // functional: hideAmounts masks statusbar cash (toggleAmt se flip karein — let binding hai)
     try {
       if (!window.eval('hideAmounts')) window.toggleAmt();
@@ -296,6 +324,8 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     // v1.3.3: supplier payments (kind="supplier", supBalance, ledger Pay/Return)
     ok('supBalance fn exists', typeof window.supBalance === 'function');
     try {
+      // M-S2: saveDB ab suppliers auto-create nahi karta — fixture khud seed karein.
+      if (!DBget().suppliers.length) DBget().suppliers.push({ id: 'sup-test-0', name: 'Test Supplier', phone: '0300-0000000', village: 'Test Chak', opening: 0, openingDir: 'owed', ts: Date.now() });
       const sup0 = DBget().suppliers[0];
       const b0 = window.supBalance(sup0);
       DBget().purchases.push({ id: 'test-pur-1', supplier: sup0.name, total: 33000, advance: 25000, balance: 8000, date: '2026-11-06', ts: Date.now(), items: [], status: 'received' });
@@ -436,17 +466,19 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
 
     try {
       // staff: nav hides admin tabs, delete/wipe blocked, sale edit allowed, logs show name
-      window.eval(`Users.createUser({username:'staff1', name:'Staff One', password:'0000', role:'staff'}, {system:true})`);
+      window.eval(`Users.createUser({username:'staff1', name:'Staff One', password:'000000', role:'staff'})`);
       window.logout();
       await wait(300);
       doc.getElementById('login-user').value = 'staff1';
-      doc.getElementById('login-pass').value = '0000';
+      doc.getElementById('login-pass').value = '000000';
       window.doLogin();
       await wait(400);
       ok('staff login sets session role staff', window.eval('session && session.role') === 'staff');
       const navLabels = [...doc.querySelectorAll('.nav-item')].map(e => e.textContent.trim()).join('|');
       ok('staff nav hides Settings/Reports/Logs', navLabels.indexOf('Settings') < 0 && navLabels.indexOf('Reports') < 0 && navLabels.indexOf('Logs') < 0, navLabels);
       ok('staff nav still has Sales + Suppliers', navLabels.indexOf('Sales') >= 0 && navLabels.indexOf('Suppliers') >= 0);
+      const staffNavIds = [...doc.querySelectorAll('.nav-item')].map(e => e.id.replace('nav-', '')).join('|');
+      ok('staff nav order matches approved v1.3.1 order', staffNavIds === 'dashboard|newsale|sales|payments|inventory|purchases|suppliers|accounts|recovery|warehouse|holds|promises|registers|templedger|recheck|guide', staffNavIds);
       const sale0 = DBget().sales[0];
       const nSales = DBget().sales.length;
       window.delSale(sale0.id);
@@ -466,7 +498,14 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       doc.getElementById('login-pass').value = '1234';
       window.doLogin();
       await wait(400);
-      ok('admin login restores full nav (22 items)', doc.querySelectorAll('.nav-item').length === 22, 'found ' + doc.querySelectorAll('.nav-item').length);
+      ok('admin login restores full nav (23 items)', doc.querySelectorAll('.nav-item').length === 23, 'found ' + doc.querySelectorAll('.nav-item').length);
+      const adminNavIds = [...doc.querySelectorAll('.nav-item')].map(e => e.id.replace('nav-', '')).join('|');
+      ok('admin nav order matches approved v1.3.1 order', adminNavIds === 'dashboard|newsale|sales|payments|inventory|purchases|suppliers|accounts|recovery|warehouse|holds|promises|reports|registers|accounting|templedger|recheck|logs|users|loginhistory|sysinfo|settings|guide', adminNavIds);
+      doc.getElementById('nav-newsale').click();
+      await wait(200);
+      ok('sidebar New Sale opens New Sale view', window.eval('currentView') === 'newsale');
+      window.go('dashboard');
+      await wait(100);
     } catch (e2) { ok('v1.3.4 roles tests: ' + e2.message, false); }
 
     try {
@@ -845,22 +884,22 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
   });
 
   // ---- FEFO ----
-  test('FEFO consumes earliest-expiring batch first (not oldest date)', () => {
+  test('FEFO consumes undated batches first, then earliest expiry', () => {
     const p = P('prd-fefo');
     const used = window.consumeFIFO(p, 15);
     eq(used.length, 2, 'used entries');
-    eq(used[0].bid, 'bt-new', 'first consumed should be earliest expiry (bt-new, +10d)');
+    eq(used[0].bid, 'bt-noexp', 'first consumed should be undated batch (bt-noexp)');
     eq(used[0].qty, 10, 'first take qty');
-    eq(used[1].bid, 'bt-old', 'second consumed should be next expiry (bt-old, +30d)');
+    eq(used[1].bid, 'bt-new', 'second consumed should be earliest expiry (bt-new, +10d)');
     eq(used[1].qty, 5, 'second take qty');
-    eq(B(p, 'bt-old').qty, 5, 'bt-old remainder');
-    assert(!B(p, 'bt-new'), 'emptied batch not removed');
-    eq(B(p, 'bt-noexp').qty, 10, 'no-expiry batch touched too early');
+    eq(B(p, 'bt-new').qty, 5, 'bt-new remainder');
+    assert(!B(p, 'bt-noexp'), 'emptied undated batch not removed');
+    eq(B(p, 'bt-old').qty, 10, 'later-expiry batch untouched');
   });
 
   test('FEFO skips expired batches', () => {
     const p = P('prd-fefo');
-    // remaining sellable: bt-old 5 + bt-noexp 10 = 15; expired: bt-exp 6 + godown 4
+    // remaining sellable: bt-new 5 + bt-old 10 = 15; expired: bt-exp 6 + godown 4
     const used = window.consumeFIFO(p, 15);
     const usedQty = used.reduce((a, u) => a + u.qty, 0);
     eq(usedQty, 15, 'consumed qty');
@@ -869,7 +908,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     eq(p.stock, 10, 'stock should be expired-only remainder');
   });
 
-  test('FEFO: no-expiry batches consumed last', () => {
+  test('FEFO: expired stock never consumed (only expired left)', () => {
     const p = P('prd-fefo');
     // only expired stock left (10); a further consume takes nothing
     const used = window.consumeFIFO(p, 5);
@@ -953,6 +992,52 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     assert(ids.indexOf('prd-high') < 0, 'high-stock product included');
     eq(ids[0], 'prd-low', 'not sorted ascending (smallest first)');
     for (let i = 1; i < list.length; i++) assert(Number(list[i].stock) >= Number(list[i - 1].stock), 'sort order broken');
+  });
+
+  // ---- low stock excludes Sale OFF products (owner: Sale OFF = dead stock, not reorder) ----
+  test('low stock excludes Sale OFF products everywhere', () => {
+    const doc = window.document;
+    window.eval(`DB.products.push(
+      {id:'prd-lowoff', name:'TEST LOW OFF', sku:'LOWOFF-1', category:'Pesticide', manufacturer:'Other Test Co', unit:'bottle', cost:200, price:300, stock:0, alertQty:5, active:false, priority:'medium', companyId:'', ts:Date.now(), batches:[]},
+      {id:'prd-lowon', name:'TEST LOW ON', sku:'LOWON-1', category:'Pesticide', manufacturer:'Other Test Co', unit:'bottle', cost:200, price:300, stock:0, alertQty:5, active:true, priority:'medium', companyId:'', ts:Date.now(), batches:[]}
+    );`);
+    // 1. min-stock query
+    const ids = window.wh_minStockList(20).map(p => p.id);
+    assert(ids.indexOf('prd-lowon') >= 0, 'Sale ON low product missing from min-stock list');
+    assert(ids.indexOf('prd-lowoff') < 0, 'Sale OFF product in min-stock list');
+    // 2. dashboard low-stock stat count does not move for a Sale OFF product
+    const lowCount = () => { const h = window.vDashboard(); const m = h.match(/Low Stock Alert[\s\S]{0,300}?(\d+) items/); return m ? Number(m[1]) : -1; };
+    const before = lowCount();
+    assert(before >= 0, 'dashboard low-stock stat not found');
+    window.eval(`DB.products.push({id:'prd-lowoff2', name:'TEST LOW OFF 2', sku:'LOWOFF-2', category:'Seed', manufacturer:'', unit:'kg', cost:10, price:20, stock:0, alertQty:5, active:false, priority:'low', companyId:'', ts:Date.now(), batches:[]});`);
+    eq(lowCount(), before, 'dashboard low-stock count moved for a Sale OFF product');
+    // 3. dashDetail lowstock modal
+    window.dashDetail('lowstock');
+    const modalTxt = doc.getElementById('modal-root').textContent;
+    assert(modalTxt.indexOf('TEST LOW ON') >= 0, 'Sale ON product missing from low-stock detail');
+    assert(modalTxt.indexOf('TEST LOW OFF') < 0, 'Sale OFF product in low-stock detail');
+    window.closeModal();
+    // 4. inventory Low stock filter
+    window.eval(`invLow=true; go('inventory');`);
+    const invTxt = doc.getElementById('view-body').textContent;
+    assert(invTxt.indexOf('TEST LOW ON') >= 0, 'Sale ON product missing from inventory low filter');
+    assert(invTxt.indexOf('TEST LOW OFF') < 0, 'Sale OFF product in inventory low filter');
+    window.eval(`invLow=false; invOff=true; go('inventory');`);
+    assert(doc.getElementById('view-body').textContent.indexOf('TEST LOW OFF') >= 0, 'Sale OFF filter no longer shows deactivated products');
+    window.eval(`invOff=false; render();`);
+    // 5. supplier WhatsApp order excludes Sale OFF
+    const origOpen = window.open;
+    let opened = null;
+    window.open = (url) => { opened = url; return null; };
+    window.eval(`DB.suppliers.push({id:'sup-lowtest', name:'Other Test Co', phone:'03001234567', village:'Test', ts:Date.now()});`);
+    window.waSupplierOrder('sup-lowtest');
+    window.open = origOpen;
+    assert(opened && opened.indexOf('wa.me') >= 0, 'supplier order did not open wa.me');
+    const msg = decodeURIComponent((opened.split('text=')[1] || ''));
+    assert(msg.indexOf('TEST LOW ON') >= 0, 'Sale ON product missing from supplier order');
+    assert(msg.indexOf('TEST LOW OFF') < 0, 'Sale OFF product in supplier order');
+    // cleanup so later tests see the original fixture
+    window.eval(`DB.products = DB.products.filter(p => ['prd-lowoff','prd-lowon','prd-lowoff2'].indexOf(p.id) < 0); DB.suppliers = DB.suppliers.filter(s => s.id !== 'sup-lowtest');`);
   });
 
   // ---- companies ----
@@ -1409,7 +1494,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ev('ac_areaZero=true;');
     const alZ = ev('ac_areaLedgerData()');
     ok('WS2 area ledger shows zero balances when toggled', alZ.count === 3, 'count=' + alZ.count + ' rows=' + alZ.groups.map(g => g.rows.map(r => r.name + ':' + r.balance).join(',')).join(' | '));
-    ev('ac_areaZero=false; ac_areaFilter="Demo Chak 2";');
+    ev('ac_areaZero=false; ac_areaFilter=ac_normArea("Demo Chak 2");');
     const al2 = ev('ac_areaLedgerData()');
     ok('WS2 area ledger filter by area: only Demo Chak 2 / B 1600', al2.groups.length === 1 && al2.count === 1 && al2.total === 1600);
     ev('ac_areaFilter="all"; ac_areaSort="name";');
@@ -1569,7 +1654,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     await wait(300);
     ok('WS2 dashboard shows cheque alert banner (CHQ-001 cleared, none pending — banner hidden)',
       doc.getElementById('view-body').innerHTML.indexOf('Cheques Due') < 0);
-    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-006', 100, D0, D1);
+    openChq('customer', 'ac-cus-a', 'Demo Bank', 'CHQ-006', 100, D1, D1);
     window.go('dashboard');
     await wait(300);
     ok('WS2 dashboard shows cheque alert banner when overdue exists',
@@ -1587,11 +1672,11 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS2 print cheque register writes print-area', doc.getElementById('print-area').innerHTML.indexOf('CHEQUE REGISTER') >= 0);
 
     // ---------- staff cannot see accounting ----------
-    ev(`Users.createUser({username:'staff1', name:'Staff One', password:'0000', role:'staff'}, {system:true})`);
+    ev(`Users.createUser({username:'staff1', name:'Staff One', password:'000000', role:'staff'})`);
     window.logout();
     await wait(300);
     doc.getElementById('login-user').value = 'staff1';
-    doc.getElementById('login-pass').value = '0000';
+    doc.getElementById('login-pass').value = '000000';
     window.doLogin();
     await wait(400);
     ok('WS2 staff login ok', ev('session && session.role') === 'staff');
@@ -1639,15 +1724,15 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS3 verify: correct password', ev(`Users.verify('admin1234', DB.users[0]) === true`));
     ok('WS3 verify: wrong password', ev(`Users.verify('nope1234', DB.users[0]) === false`));
 
-    // ---- user creation validation ----
-    ok('WS3 duplicate username rejected', ev(`Users.createUser({username:'ADMIN', name:'Dup', password:'x1234', role:'staff'}, {system:true}).ok === false`));
-    ok('WS3 short password rejected', ev(`Users.createUser({username:'u2', name:'Short', password:'ab', role:'staff'}, {system:true}).ok === false`));
-    ok('WS3 bad username rejected', ev(`Users.createUser({username:'bad name!', name:'Bad', password:'x1234', role:'staff'}, {system:true}).ok === false`));
-    const staff = ev(`Users.createUser({username:'staff1', name:'Staff One', password:'staff1234', role:'staff', permissions:{sell:true,pay:false,books:true,reports:false,settings:false}}, {system:true})`);
-    ok('WS3 staff user created with given permissions', staff.ok && ev(`DB.users.find(u=>u.username==='staff1').permissions.pay === false`));
-    // admin session needed for updateUser (last-admin checks must run as admin)
+    // ---- user creation validation (admin session chahiye — {system:true}
+    // bypass khatam; pehle session set karein, phir createUser) ----
     const adminSession = `session = {userId: DB.users[0].id, username:'admin', name:'Admin', role:'admin', permissions: Users.allPerms(), at: Date.now()}`;
     ev(adminSession);
+    ok('WS3 duplicate username rejected', ev(`Users.createUser({username:'ADMIN', name:'Dup', password:'x1234', role:'staff'}).ok === false`));
+    ok('WS3 short password rejected', ev(`Users.createUser({username:'u2', name:'Short', password:'ab', role:'staff'}).ok === false`));
+    ok('WS3 bad username rejected', ev(`Users.createUser({username:'bad name!', name:'Bad', password:'x1234', role:'staff'}).ok === false`));
+    const staff = ev(`Users.createUser({username:'staff1', name:'Staff One', password:'staff1234', role:'staff', permissions:{sell:true,pay:false,books:true,reports:false,settings:false}})`);
+    ok('WS3 staff user created with given permissions', staff.ok && ev(`DB.users.find(u=>u.username==='staff1').permissions.pay === false`));
     ok('WS3 last admin cannot be deactivated', ev(`Users.updateUser(DB.users[0].id, {active:false}).ok === false`));
     ok('WS3 last admin cannot be demoted', ev(`Users.updateUser(DB.users[0].id, {role:'staff'}).ok === false`));
     ev(`session = null`);
@@ -1793,6 +1878,45 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS5 guide search "central" finds sync article', window.ux_guideSearchResults('central').some(a => a.id === 'sync'));
     ok('WS5 guide search gibberish finds nothing', window.ux_guideSearchResults('zzzqqqx').length === 0);
     ok('WS5 guide empty search returns all articles (>=8)', window.ux_guideSearchResults('').length >= 8, 'count=' + window.ux_guideSearchResults('').length);
+    ok('WS5 guide search "batch" finds whatsnew article', window.ux_guideSearchResults('batch').some(a => a.id === 'whatsnew'));
+    ok('WS5 guide search "reminder" finds whatsnew article', window.ux_guideSearchResults('reminder').some(a => a.id === 'whatsnew'));
+    ok('WS5 guide search "merge" finds whatsnew article', window.ux_guideSearchResults('merge').some(a => a.id === 'whatsnew'));
+    ok('WS5 guide search "shortcut" finds shortcuts article', window.ux_guideSearchResults('shortcut').some(a => a.id === 'shortcuts'));
+    ok('WS5 guide search "F1" finds shortcuts article', window.ux_guideSearchResults('F1').some(a => a.id === 'shortcuts'));
+    ok('WS5 guide search "keyboard" finds shortcuts article', window.ux_guideSearchResults('keyboard').some(a => a.id === 'shortcuts'));
+    ok('WS5 guide search "sidebar" finds whatsnew article', window.ux_guideSearchResults('sidebar').some(a => a.id === 'whatsnew'));
+    ok('WS5 guide search "low stock" finds whatsnew article', window.ux_guideSearchResults('low stock').some(a => a.id === 'whatsnew'));
+    ok('WS5 guide search "title" finds whatsnew article', window.ux_guideSearchResults('title').some(a => a.id === 'whatsnew'));
+    ok('WS5 guide search "daily" finds backup article', window.ux_guideSearchResults('daily').some(a => a.id === 'backup'));
+    ok('WS5 guide search "naam" finds inventory article', window.ux_guideSearchResults('naam').some(a => a.id === 'inventory'));
+    ok('WS5 guide lists whatsnew first', window.ux_guideSearchResults('')[0].id === 'whatsnew');
+    ok('WS5 guide has 14 articles', window.ux_guideSearchResults('').length === 14, 'count=' + window.ux_guideSearchResults('').length);
+    const wnArt = window.ux_guideSearchResults('').find(a => a.id === 'whatsnew');
+    ok('WS5 whatsnew lists sidebar reorder', wnArt && wnArt.steps.join(' ').indexOf('doosre number par') >= 0);
+    ok('WS5 whatsnew lists Title Case names', wnArt && wnArt.steps.join(' ').indexOf('Title Case') >= 0);
+    ok('WS5 whatsnew lists Low Stock Sale OFF rule', wnArt && wnArt.steps.join(' ').indexOf('Sale OFF product ab Low Stock') >= 0);
+    const scArt = window.ux_guideSearchResults('shortcut').find(a => a.id === 'shortcuts');
+    ok('WS5 shortcuts entry: F-keys work anywhere', scArt && scArt.steps.join(' ').indexOf('kahin se bhi') >= 0);
+    ok('WS5 shortcuts entry: 1-4 only New Sale when not typing', scArt && scArt.steps.join(' ').indexOf('sirf New Sale me') >= 0);
+    ok('WS5 shortcuts entry: Ctrl+K focuses + selects search text', scArt && scArt.steps.join(' ').indexOf('select ho jata hai') >= 0);
+    ok('WS5 shortcuts entry keeps F12 save-first tip', scArt && (scArt.tip || '').indexOf('pehle save ho jati hai') >= 0);
+    const bkArt = window.ux_guideSearchResults('backup').find(a => a.id === 'backup');
+    ok('WS5 backup entry: daily auto-backup step present', bkArt && bkArt.steps.join(' ').indexOf('Daily auto-backup ON ho') >= 0);
+    ok('WS5 backup entry: PC saves to Documents, web downloads', bkArt && bkArt.steps.join(' ').indexOf('Documents/Agri Mall POS/backups') >= 0);
+    const invArt = window.ux_guideSearchResults('').find(a => a.id === 'inventory');
+    ok('WS5 inventory entry: Sale OFF not in Low Stock', invArt && invArt.steps.join(' ').indexOf('Sale OFF product Low Stock list me nahi aata') >= 0);
+    ok('WS5 inventory entry: rename only in Inventory', invArt && invArt.steps.join(' ').indexOf('naam sirf Inventory me badlein') >= 0);
+    ok('WS5 registers guide count is 7', window.eval('typeof UX_REGISTERS!=="undefined" ? UX_REGISTERS.length : -1') === 7);
+    // ---- backup cleanup: old every-save autoBackup removed, daily only ----
+    ok('BKUP old autoBackup hook removed', window.eval('typeof maybeAutoBackup') === 'undefined');
+    ok('BKUP built app has no maybeAutoBackup reference', doc.documentElement.innerHTML.indexOf('maybeAutoBackup') < 0);
+    window.go('settings'); await wait(600);
+    ok('BKUP Settings has no per-entry auto-backup toggle', !doc.getElementById('s-auto'));
+    ok('BKUP Settings still has daily auto-backup checkbox', !!doc.getElementById('s-dailybackup'));
+    window.eval('DB.settings.dailyBackup=true; DB.settings.lastAutoBackupAt=0; DB.settings.lastAutoBackupReminderAt=0;');
+    window.maybeDailyBackup();
+    ok('BKUP daily backup reminder still runs', DBget().settings.lastAutoBackupReminderAt > 0);
+    window.go('dashboard'); await wait(100);
     ok('WS5 help map: settings -> backup', window.ux_helpArticleFor('settings') === 'backup');
     ok('WS5 help map: accounts -> account', window.ux_helpArticleFor('accounts') === 'account');
     ok('WS5 help map: registers -> registers', window.ux_helpArticleFor('registers') === 'registers');
@@ -1867,7 +1991,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     // ==== 6. Accounts / suppliers filters ====
     ok('WS5 accounts filter: no filter shows all 3',
       window.ux_accFiltered(DBget().customers).length === 3);
-    window.ux_accSetFilter('area', 'Village X');
+    window.ux_accSetFilter('area', window.ac_normArea('Village X'));
     ok('WS5 accounts filter: area Village X narrows to 2',
       window.ux_accFiltered(DBget().customers).length === 2);
     window.ux_accSetFilter('type', 'credit');
@@ -1885,7 +2009,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS5 accounts filter row shows area counts', accRow.indexOf('Village X (2)') >= 0 && accRow.indexOf('Village Y (1)') >= 0);
     ok('WS5 accounts filter row shows type counts', accRow.indexOf('Credit (2)') >= 0 && accRow.indexOf('Regular (1)') >= 0);
     ok('WS5 suppliers filter: area Village X narrows to 1',
-      (() => { window.ux_supSetFilter('area', 'Village X'); return window.ux_supFiltered(DBget().suppliers).length === 1; })());
+      (() => { window.ux_supSetFilter('area', window.ac_normArea('Village X')); return window.ux_supFiltered(DBget().suppliers).length === 1; })());
     window.ux_supClearFilters();
     ok('WS5 suppliers filter: balance due narrows to 1',
       (() => { window.ux_supSetFilter('bal', 'due'); return window.ux_supFiltered(DBget().suppliers).length === 1; })());
@@ -2019,6 +2143,27 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       const toastTxt2 = doc.getElementById('toast-root').textContent || '';
       ok('LIC active lets saveSale past the gate', toastTxt2.indexOf('Bill khaali hai') >= 0);
       ok('LIC requireBilling true when active', L.requireBilling() === true);
+
+      // licence recheck checkpoints (v1.3.1): login triggers a check when stale; 6h throttle respected
+      window.eval('DB.settings.license.lastCheck = Date.now() - 10*24*60*60*1000;');
+      let rcLogin = 0;
+      const _origRecheck = window.License.recheck;
+      window.License.recheck = function(m){ rcLogin++; return Promise.resolve({ok:false, reason:'test-stub'}); };
+      await loginAdmin();
+      ok('LIC recheck called on login with stale lastCheck', rcLogin >= 1, 'calls=' + rcLogin);
+      ok('LIC login still succeeds when recheck stubbed', window.eval('session && session.role') === 'admin');
+      window.License.recheck = _origRecheck;
+      let fetchCalls = 0;
+      const _realFetch = window.fetch;
+      window.fetch = (u, o) => { fetchCalls++; return Promise.resolve({ok: true, json: () => Promise.resolve({ok: false, error: 'x-test'})}); };
+      window.eval('DB.settings.license.lastCheck = Date.now();');
+      const rFresh = await window.License.recheck(false);
+      ok('LIC recheck throttled when lastCheck fresh', rFresh.reason === 'not-due' && fetchCalls === 0, 'reason=' + rFresh.reason + ' fetch=' + fetchCalls);
+      window.eval('DB.settings.license.lastCheck = Date.now() - 10*24*60*60*1000;');
+      const rStale = await window.License.recheck(false);
+      ok('LIC recheck fires when lastCheck stale', fetchCalls >= 1, 'fetch=' + fetchCalls);
+      window.fetch = _realFetch;
+      window.eval('DB.settings.license.lastCheck = Date.now();');
 
       // activation screen show/hide
       L.showActivationScreen('setup');
@@ -2221,6 +2366,45 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('CSYNC saveSettings restores central', DBget().settings.syncMode === 'central');
       await goDash();
 
+      // (8b) F12 / Sync Now: unsaved Settings edits must survive sync — save first, then pull+push
+      resetDB();
+      await loginAdmin();
+      window.go('settings');
+      await wait(600);
+      stubFetch(() => ({ ok: false, error: 'test offline' }));
+      doc.getElementById('s-name').value = 'F12 Test Shop';
+      window.sheetSyncNow();
+      await wait(1500);
+      ok('F12 syncNow saves unsaved shop name first', DBget().settings.shopName === 'F12 Test Shop');
+      ok('F12 syncNow render keeps new shop name in input', doc.getElementById('s-name') && doc.getElementById('s-name').value === 'F12 Test Shop');
+      await goDash();
+
+      // (8c) F12 hint visible on the Sync Now button (discoverability)
+      window.go('settings');
+      await wait(600);
+      const syncBtn = doc.querySelector('button[onclick="sheetSyncNow()"]');
+      ok('F12 sync button shows F12 hint', !!syncBtn && syncBtn.textContent.indexOf('F12') >= 0);
+      await goDash();
+
+      // (8d) F12 KEYPRESS: real F12 keydown saves unsaved Settings + runs sync
+      resetDB();
+      await loginAdmin();
+      window.go('settings');
+      await wait(600);
+      stubFetch(() => ({ ok: false, error: 'test offline' }));
+      let rcSync = 0;
+      const _origR2 = window.License.recheck;
+      window.License.recheck = function(m){ rcSync++; return Promise.resolve({ok:false, reason:'test-stub'}); };
+      doc.getElementById('s-name').value = 'F12 Key Shop';
+      doc.dispatchEvent(new window.KeyboardEvent('keydown', {key: 'F12', bubbles: true, cancelable: true}));
+      await wait(1500);
+      ok('F12 keypress saves unsaved shop name first', DBget().settings.shopName === 'F12 Key Shop');
+      ok('F12 keypress keeps new shop name in input', doc.getElementById('s-name') && doc.getElementById('s-name').value === 'F12 Key Shop');
+      ok('F12 keypress runs sync (pull+push attempted)', calls.length >= 2, 'fetch calls=' + calls.length);
+      ok('LIC recheck called at start of sheetSyncNow', rcSync >= 1, 'recheck calls=' + rcSync);
+      window.License.recheck = _origR2;
+      await goDash();
+
       // (9) setup pre-fill from the server copy on a second device
       resetDB();
       await loginAdmin();
@@ -2302,7 +2486,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
         ok('AUDIT C1 device A push ok, server seq 1', pushA === true && server.seq === 1 && server.db.sales.some(s => s.id === 'sale-A'));
         // Device B: fresh boot — savedAt NOW (server se naya), centralSeq 0
         resetDB(); await loginAdmin(); await goDashA(); enableCentralA();
-        window.eval(`DB.sales.push({id:'sale-B', no:'INV-B-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:3000, discount:0, total:3000, paid:3000, due:0, cashPaid:3000, method:'cash', by:'admin'}); saveDB();`);
+        window.eval(`DB.sales.push({id:'sale-B', no:'INV-B-1', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:3000, discount:0, total:3000, paid:3000, due:0, cashPaid:3000, method:'cash', by:'admin'}); DB.savedAt = Date.now(); saveDB();`);
         ok('AUDIT C1 setup: B savedAt newer than server', DBget().savedAt > server.savedAt);
         const pulled = await window.sheetPull(true, true);
         ok('AUDIT C1 B pull merges A sale despite newer local savedAt', pulled === true && DBget().sales.some(s => s.id === 'sale-A') && DBget().sales.some(s => s.id === 'sale-B'), 'pulled=' + pulled);
@@ -2433,7 +2617,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('AUDIT M3 staff doImportProducts refused', DBget().products.length === prodsBefore && window.eval('importRows.length') === 1);
       const invHtml = window.vInventory();
       ok('AUDIT M3 Upload CSV button hidden from staff', invHtml.indexOf('openProductImport') < 0);
-      ok('AUDIT M3 Download Inventory still visible to staff', invHtml.indexOf('downloadInventoryCSV') >= 0);
+      ok('AUDIT M3 Download Inventory hidden from staff (cost prices — admin-only)', invHtml.indexOf('downloadInventoryCSV') < 0);
       setAdmin();
       ok('AUDIT M3 Upload CSV button visible to admin', window.vInventory().indexOf('openProductImport') >= 0);
       window.eval(`importRows = [];`);
@@ -2596,6 +2780,18 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('AUDIT purchase form has advance method field (default cash)', !!advSel && advSel.value === 'cash');
       window.closeModal();
 
+      // M-M1 (owner decision 9 Dec 2026): stale-sale repair puts the gap in DISCOUNT, never in udhaar
+      resetDB(); await loginAdmin();
+      window.eval(`
+        DB.sales.push({id:'sale-stale-1', no:'INV-20261019-0001', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Manzar Jarola', walkin:true, items:[{pid:'p1', name:'X', qty:2, rate:2570, amount:525}], subtotal:5155, discount:105, total:4805, paid:4805, due:0, cashPaid:4805, method:'cash', by:'admin'});
+        DB.settings.staleSaleTotalsRepaired = undefined;
+        migrateDB();
+      `);
+      const stale1 = DBget().sales.find(s => s.id === 'sale-stale-1');
+      ok('M-M1 repair keeps total/paid/due unchanged', stale1.total === 4805 && stale1.paid === 4805 && stale1.due === 0, 'total=' + stale1.total + ' paid=' + stale1.paid + ' due=' + stale1.due);
+      ok('M-M1 repair puts the gap in discount (105 -> 335)', stale1.discount === 335 && stale1.subtotal === 5140, 'discount=' + stale1.discount + ' subtotal=' + stale1.subtotal);
+      ok('M-M1 repair keeps total = subtotal - discount', stale1.total === stale1.subtotal - stale1.discount);
+
       // seedDB deleted array + wipe preserves tombstones + wipe log persists
       ok('AUDIT seedDB includes deleted array', Array.isArray(window.eval('seedDB().deleted')));
       resetDB(); await loginAdmin();
@@ -2661,6 +2857,426 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       window.ux_wipeDemoData();
     }
   } catch (e) { ok('AUDIT section threw: ' + (e && e.message || e), false); }
+
+  // ---- v1.3.1 H: owner-approved features (batch preview, reminders, daily backup, product merge) ----
+  try {
+    const dOff = off => { const t = window.eval('todayStr()'); const d = new Date(t + 'T00:00:00'); d.setDate(d.getDate() + off); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+    // --- batch preview (KAALI case: old batch vs new batch, same expiry -> old sells first at 2500) ---
+    resetDB(); await loginAdmin();
+    window.eval(`DB.products.push({id:'prd-kaali10', name:'KAALI (HUMIC ACID 13.50%) 10 LTR', manufacturer:'Agri Friend International', unit:'litre', price:800, cost:0, stock:9, active:true, ts:Date.now(), batches:[
+      {id:'bt-k10-old', batchNo:'AF/2026-02', qty:5, cost:2500, mfg:'2026-08-01', expiry:'2028-08-01', date:'2026-10-28', ref:'purchase Agri Friend International (1)'},
+      {id:'bt-k10-new', batchNo:'AF/2025-03', qty:4, cost:750, mfg:'2026-08-01', expiry:'2028-08-01', date:'2026-12-01', ref:'purchase Agri Friend International (2)'}
+    ]});`);
+    const prev1 = window.eval(`draftBatchPreview({pid:'prd-kaali10', qty:1, batchSel:''})`);
+    ok('H preview KAALI qty 1 shows old batch AF/2026-02 @ 2500 (not the new batch)', prev1.indexOf('AF/2026-02') >= 0 && prev1.indexOf('AF/2025-03') < 0, prev1);
+    const prev6 = window.eval(`draftBatchPreview({pid:'prd-kaali10', qty:6, batchSel:''})`);
+    ok('H preview KAALI qty 6 spans both batches (5 @ 2500 + 1 @ 750)', prev6.indexOf('AF/2026-02') >= 0 && prev6.indexOf('AF/2025-03') >= 0, prev6);
+    const prevPick = window.eval(`draftBatchPreview({pid:'prd-kaali10', qty:2, batchSel:'bt-k10-new'})`);
+    ok('H preview hand-picked batch shows the picked batch only', prevPick.indexOf('AF/2025-03') >= 0 && prevPick.indexOf('AF/2026-02') < 0, prevPick);
+    const stockAfter = window.eval(`DB.products.find(p=>p.id==='prd-kaali10').stock`);
+    const batchQtyAfter = window.eval(`DB.products.find(p=>p.id==='prd-kaali10').batches.map(b=>b.qty).join(',')`);
+    ok('H preview never mutates stock (9 units, batches 5,4 intact)', stockAfter === 9 && batchQtyAfter === '5,4', 'stock=' + stockAfter + ' batches=' + batchQtyAfter);
+    const consumeSame = window.eval(`(function(){ const c=JSON.parse(JSON.stringify(DB.products.find(p=>p.id==='prd-kaali10'))); return wh_consumeFEFO(c, 1, '').map(u=>u.bid+':'+u.qty).join(','); })()`);
+    ok('H preview matches wh_consumeFEFO exactly (same bid+qty)', consumeSame === 'bt-k10-old:1', consumeSame);
+
+    // --- udhaar reminders: overdue only, correct amounts/days, never auto-send ---
+    resetDB(); await loginAdmin();
+    window.eval(`DB.customers.push(
+      {id:'c-a', name:'Overdue Wada', phone:'03010000001', village:'Chak 173', promiseDate:'${dOff(-1)}', ts:Date.now()},
+      {id:'c-b', name:'Wada Kal', phone:'03010000002', village:'Chak 173', promiseDate:'${dOff(1)}', ts:Date.now()},
+      {id:'c-c', name:'Recent Udhaar', phone:'03010000003', village:'Chak 173', promiseDate:'', ts:Date.now()},
+      {id:'c-d', name:'Purana Udhaar', phone:'03010000004', village:'Chak 173', promiseDate:'', ts:Date.now()}
+    );
+    DB.sales.push(
+      {id:'s-a', no:'INV-T1', customerId:'c-a', customerName:'Overdue Wada', date:'${dOff(-1)}', method:'credit', total:5000, paid:0, due:5000, items:[], ts:Date.now()},
+      {id:'s-b', no:'INV-T2', customerId:'c-b', customerName:'Wada Kal', date:'${dOff(0)}', method:'credit', total:2000, paid:0, due:2000, items:[], ts:Date.now()},
+      {id:'s-c', no:'INV-T3', customerId:'c-c', customerName:'Recent Udhaar', date:'${dOff(0)}', method:'credit', total:3000, paid:0, due:3000, items:[], ts:Date.now()},
+      {id:'s-d', no:'INV-T4', customerId:'c-d', customerName:'Purana Udhaar', date:'${dOff(-40)}', method:'credit', total:4000, paid:0, due:4000, items:[], ts:Date.now()}
+    );`);
+    const rem = window.eval('remindersList()');
+    ok('H reminders lists only overdue parties (wada guzra + 40-din purani sale)', rem.length === 2 && rem.some(r => r.id === 'c-a') && rem.some(r => r.id === 'c-d') && !rem.some(r => r.id === 'c-b') && !rem.some(r => r.id === 'c-c'), 'ids=' + rem.map(r => r.id).join(','));
+    const remA = rem.find(r => r.id === 'c-a');
+    ok('H reminder amount + days correct for overdue wada (5000, 1 din)', remA && remA.amount === 5000 && remA.days === 1, remA ? remA.amount + '/' + remA.days : 'missing');
+    const remD = rem.find(r => r.id === 'c-d');
+    ok('H reminder days correct for 40-day-old unpaid sale', remD && remD.days === 40, remD ? String(remD.days) : 'missing');
+    let waCalls = 0; const realWa = window.waOpen;
+    window.waOpen = function () { waCalls++; };
+    window.eval('remindersList(); remindersHintHtml();');
+    ok('H reminders digest never sends anything (no waOpen call)', waCalls === 0, 'waCalls=' + waCalls);
+    window.waOpen = realWa;
+    const hint = window.eval('remindersHintHtml()');
+    ok('H dashboard hint shows pending reminder count only', hint.indexOf('2') >= 0 && hint.indexOf('parties') >= 0, hint.slice(0, 80));
+    let waText = '';
+    window.waOpen = function (ph, txt) { waText = txt || ''; };
+    window.eval(`ctr_waPromise('c-a')`);
+    window.waOpen = realWa;
+    ok('H reminder WhatsApp message is prefilled (name + balance)', waText.indexOf('Overdue Wada') >= 0 && waText.indexOf('5,000') >= 0, waText.slice(0, 100));
+
+    // --- daily auto-backup: web = reminder once/day, desktop = silent write once/day ---
+    resetDB(); await loginAdmin();
+    window.eval(`DB.settings.lastAutoBackupAt=null; DB.settings.lastAutoBackupReminderAt=null;`);
+    window.eval('maybeDailyBackup()');
+    const remAt1 = window.eval('DB.settings.lastAutoBackupReminderAt');
+    const autoAtWeb = window.eval('DB.settings.lastAutoBackupAt');
+    ok('H daily backup on web sets a reminder, never a forced backup', !!remAt1 && !autoAtWeb, 'reminderAt=' + remAt1);
+    await wait(100);
+    window.eval('maybeDailyBackup()');
+    const remAt2 = window.eval('DB.settings.lastAutoBackupReminderAt');
+    ok('H daily backup web reminder fires at most once per day', remAt1 === remAt2, 'first=' + remAt1 + ' second=' + remAt2);
+    // desktop path: stub the Tauri bridge write (sets lastBackupAt after the real write)
+    window.eval(`window.__TAURI__={}; tauriBackupNow=function(fname,auto){ DB.settings.lastBackupAt=Date.now(); }; DB.settings.lastAutoBackupAt=${Date.now() - 86400000 * 2}; DB.settings.lastAutoBackupReminderAt=null;`);
+    window.eval('maybeDailyBackup()');
+    await wait(1800);
+    const autoAtDesk = window.eval('DB.settings.lastAutoBackupAt');
+    ok('H daily backup on desktop records lastAutoBackupAt after the write', !!autoAtDesk && (Date.now() - autoAtDesk) < 60000, 'autoAt=' + autoAtDesk);
+    window.eval('maybeDailyBackup()');
+    await wait(300);
+    const autoAtDesk2 = window.eval('DB.settings.lastAutoBackupAt');
+    ok('H daily backup on desktop runs at most once per day', autoAtDesk === autoAtDesk2, 'first=' + autoAtDesk + ' second=' + autoAtDesk2);
+    window.eval(`delete window.__TAURI__; tauriBackupNow=undefined;`);
+
+    // --- product merge: SHURTA + KAALI 4L -> "Humic Acid 4 Ltr", 10L untouched ---
+    resetDB(); await loginAdmin();
+    window.eval(`DB.products.push(
+      {id:'prd-shurta', name:'SHURTA 13.50% Humic Acid 4Ltr', manufacturer:'Dolphin Crop Science', unit:'litre', price:600, cost:460, stock:8, active:true, ts:Date.now(), batches:[{id:'bt-sh', batchNo:'SH/01', qty:8, cost:460, mfg:'2026-01-01', expiry:'2028-01-01', date:'2026-09-01', ref:'purchase Dolphin Crop Science (1)'}]},
+      {id:'prd-kaali4', name:'KAALI (HUMIC ACID 13.50%) 4 LTR', manufacturer:'Agri Friend International', unit:'litre', price:900, cost:820, stock:3, active:true, ts:Date.now(), batches:[{id:'bt-k4', batchNo:'AF/2025-03', qty:3, cost:820, mfg:'2026-02-01', expiry:'2028-02-01', date:'2026-10-01', ref:'purchase Agri Friend International (2)'}]},
+      {id:'prd-kaali10', name:'KAALI (HUMIC ACID 13.50%) 10 LTR', manufacturer:'Agri Friend International', unit:'litre', price:2500, cost:0, stock:9, active:true, ts:Date.now(), batches:[
+        {id:'bt-k10a', batchNo:'AF/2026-02', qty:5, cost:2500, mfg:'2026-08-01', expiry:'2028-08-01', date:'2026-10-28', ref:'purchase Agri Friend International (3)'},
+        {id:'bt-k10b', batchNo:'AF/2025-03', qty:4, cost:750, mfg:'2026-08-01', expiry:'2028-08-01', date:'2026-12-01', ref:'purchase Agri Friend International (4)'}
+      ]},
+      {id:'prd-sona', name:'SONA UREA 50KG', manufacturer:'FFC', unit:'bag', price:4000, cost:3800, stock:2, active:true, ts:Date.now(), batches:[{id:'bt-sona', batchNo:'S1', qty:2, cost:3800, date:'${dOff(0)}', ref:'opening'}]},
+      {id:'prd-lambda', name:'LAMBDA 250ML', manufacturer:'Test', unit:'bottle', price:500, cost:400, stock:2, active:true, ts:Date.now(), batches:[{id:'bt-lam', batchNo:'L1', qty:2, cost:400, date:'${dOff(0)}', ref:'opening'}]}
+    );
+    DB.sales.push({id:'s-m1', no:'INV-M1', customerId:'', customerName:'Walk-in', date:'${dOff(0)}', method:'cash', total:600, paid:600, due:0, items:[{pid:'prd-shurta', name:'SHURTA 13.50% Humic Acid 4Ltr', qty:1, rate:600, amount:600}], ts:Date.now()});
+    DB.purchases.push({id:'po-m1', supplier:'Agri Friend International', date:'${dOff(0)}', status:'received', items:[{pid:'prd-shurta', name:'SHURTA 13.50% Humic Acid 4Ltr', qty:3, cost:460, recQty:3, unit:'litre'}], ts:Date.now()});
+    DB.holds.push({id:'h-m1', customerId:'', customerName:'Walk-in', status:'active', date:'${dOff(0)}', items:[{pid:'prd-shurta', name:'SHURTA 13.50% Humic Acid 4Ltr', qty:1, rate:600}], ts:Date.now()});`);
+    const mergeRes = window.eval(`mergeProducts('prd-shurta','prd-kaali4','Humic Acid 4 Ltr')`);
+    ok('H merge SHURTA+KAALI 4L succeeds', mergeRes && mergeRes.ok === true, JSON.stringify(mergeRes && {ok: mergeRes.ok, moved: mergeRes.moved}));
+    const merged = window.eval(`DB.products.find(p=>p.id==='prd-kaali4')`);
+    ok('H merged product named "Humic Acid 4 Ltr" with stock 11', merged && merged.name === 'Humic Acid 4 Ltr' && merged.stock === 11, merged ? merged.name + '/' + merged.stock : 'missing');
+    const mergedCosts = merged ? merged.batches.map(b => b.qty + '@' + b.cost).sort().join(',') : '';
+    ok('H merged batches keep their own costs (8 @ 460 + 3 @ 820, never averaged)', mergedCosts === '3@820,8@460', mergedCosts);
+    ok('H merged aliases hold both old names', merged && merged.aliases && merged.aliases.indexOf('SHURTA 13.50% Humic Acid 4Ltr') >= 0 && merged.aliases.indexOf('KAALI (HUMIC ACID 13.50%) 4 LTR') >= 0, merged ? merged.aliases.join(' | ') : 'missing');
+    ok('H source product removed + tombstoned', !window.eval(`DB.products.find(p=>p.id==='prd-shurta')`) && window.eval(`DB.deleted.some(d=>d.id==='prd-shurta')`), 'deleted=' + JSON.stringify(DBget().deleted.map(d => d.id)));
+    ok('H merge re-points sale + purchase + hold to target', window.eval(`DB.sales.find(s=>s.id==='s-m1').items[0].pid==='prd-kaali4'`) && window.eval(`DB.purchases.find(o=>o.id==='po-m1').items[0].pid==='prd-kaali4' && DB.purchases.find(o=>o.id==='po-m1').items[0].name==='Humic Acid 4 Ltr'`) && window.eval(`DB.holds.find(h=>h.id==='h-m1').items[0].pid==='prd-kaali4'`));
+    ok('H merge finds the merged product by old alias "Kaali"', !!window.eval(`findP('KAALI (HUMIC ACID 13.50%) 4 LTR')`) && window.eval(`findP('KAALI (HUMIC ACID 13.50%) 4 LTR').id`) === 'prd-kaali4');
+    const tenL = window.eval(`DB.products.find(p=>p.id==='prd-kaali10')`);
+    ok('H merge leaves the 10 LTR product untouched (stock 9, batches 5 @ 2500 + 4 @ 750)', tenL && tenL.stock === 9 && tenL.batches.length === 2 && tenL.batches.map(b => b.qty + '@' + b.cost).sort().join(',') === '4@750,5@2500', tenL ? tenL.stock + '/' + tenL.batches.map(b => b.qty + '@' + b.cost).join(',') : 'missing');
+    // unit-mismatch needs a real mismatch: make a kg product and try merging into the litre target
+    window.eval(`DB.products.push({id:'prd-kg', name:'TEST KG PRODUCT', manufacturer:'X', unit:'kg', price:10, cost:10, stock:1, active:true, ts:Date.now(), batches:[{id:'bt-kg', batchNo:'K1', qty:1, cost:10, date:'${dOff(0)}', ref:'opening'}]});`);
+    const unitBlock2 = window.eval(`mergeProducts('prd-kg','prd-kaali4','')`);
+    ok('H merge blocked when units differ (kg vs litre)', unitBlock2 && unitBlock2.ok === false, JSON.stringify(unitBlock2));
+    ok('H merge blocked when source equals target', window.eval(`mergeProducts('prd-kaali4','prd-kaali4','')`).ok === false);
+    ok('H productSimilar: LAMBDA 250ML vs 500ML are different products (no warn)', window.eval(`productSimilar('LAMBDA 250ML','LAMBDA 500ML')`) === false);
+    ok('H productSimilar: same name different case warns', window.eval(`productSimilar('SONA UREA','sona urea')`) === true);
+    ok('H findSimilarProduct finds near-identical names', !!window.eval(`findSimilarProduct('sona urea')`));
+    ok('H findSimilarProduct does NOT fire for different pack sizes', !window.eval(`findSimilarProduct('LAMBDA 500ML')`) || window.eval(`findSimilarProduct('LAMBDA 500ML')`) === null);
+    // inventory toolbar offers the merge tool to admins
+    window.eval(`go('inventory')`);
+    await wait(200);
+    ok('H inventory view shows the Merge Products button (admin)', doc.body.innerHTML.indexOf('Merge Products') >= 0);
+  } catch (e) { ok('H section threw: ' + (e && e.message || e), false); }
+
+  // ================= SEARCH — har list par search bar (owner rule 9 Dec 2026) =================
+  try {
+    const T = () => window.eval('todayStr()');
+    const bodyHtml = () => doc.getElementById('view-body').innerHTML;
+    const typeSearch = async (id, handler, val) => {
+      const inp = doc.getElementById(id);
+      if (!inp) return false;
+      inp.value = val;
+      window.eval(handler + '(document.getElementById("' + id + '"))');
+      await wait(80);
+      return true;
+    };
+
+    // ---- 1. Purchases: supplier / invoice / product ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.purchases.push({id:'pur-s1', supplier:'Razaq Seeds', invoiceRef:'CH-101', date:'${T()}', ts:Date.now(), total:5000, advance:0, balance:5000, status:'ordered', items:[{name:'Sona Urea', qty:10, unit:'bag', cost:400}]});
+      DB.purchases.push({id:'pur-s2', supplier:'Sultani Traders', invoiceRef:'CH-202', date:'${T()}', ts:Date.now(), total:8000, advance:0, balance:8000, status:'ordered', items:[{name:'Sona DAP', qty:5, unit:'bag', cost:1500}]});
+    `);
+    window.go('purchases'); await wait(300);
+    ok('SEARCH purchases box exists', !!doc.getElementById('pur-search'));
+    await typeSearch('pur-search', 'purSearch', 'razaq');
+    ok('SEARCH purchases filters by supplier', bodyHtml().indexOf('Razaq Seeds') >= 0 && bodyHtml().indexOf('Sultani Traders') < 0);
+    await typeSearch('pur-search', 'purSearch', 'CH-202');
+    ok('SEARCH purchases filters by invoice ref', bodyHtml().indexOf('Sultani Traders') >= 0 && bodyHtml().indexOf('Razaq Seeds') < 0);
+    await typeSearch('pur-search', 'purSearch', 'sona dap');
+    ok('SEARCH purchases filters by product name', bodyHtml().indexOf('Sultani Traders') >= 0 && bodyHtml().indexOf('Razaq Seeds') < 0);
+    await typeSearch('pur-search', 'purSearch', '');
+    ok('SEARCH purchases clearing restores full list', bodyHtml().indexOf('Razaq Seeds') >= 0 && bodyHtml().indexOf('Sultani Traders') >= 0);
+
+    // ---- 2. Price List modal: product name (+ alias) ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.products.push({id:'prd-s1', name:'TEST UREA', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:4000, cost:3500, stock:10, active:true, alertQty:5, ts:Date.now(), batches:[], aliases:['TEST KAALI']});
+      DB.products.push({id:'prd-s2', name:'TEST DAP', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:7000, cost:6500, stock:8, active:true, alertQty:5, ts:Date.now(), batches:[]});
+    `);
+    window.eval('priceListModal()'); await wait(100);
+    const modalHtml = () => doc.getElementById('modal-root').innerHTML;
+    ok('SEARCH price list box exists', !!doc.getElementById('pl-search'));
+    await typeSearch('pl-search', 'plSearch', 'urea');
+    ok('SEARCH price list filters by product', modalHtml().indexOf('TEST UREA') >= 0 && modalHtml().indexOf('TEST DAP') < 0);
+    await typeSearch('pl-search', 'plSearch', 'kaali');
+    ok('SEARCH price list finds product by alias', modalHtml().indexOf('TEST UREA') >= 0 && modalHtml().indexOf('TEST DAP') < 0);
+    await typeSearch('pl-search', 'plSearch', '');
+    ok('SEARCH price list clearing restores full list', modalHtml().indexOf('TEST UREA') >= 0 && modalHtml().indexOf('TEST DAP') >= 0);
+    window.eval('closeModal()');
+
+    // ---- 3. Activity Log: log text ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.logs.push({ts:Date.now(), user:'admin', action:'Sale banayi', ref:'INV-9001'});
+      DB.logs.push({ts:Date.now(), user:'admin', action:'Payment li', ref:'RCPT-55'});
+    `);
+    window.go('logs'); await wait(300);
+    ok('SEARCH logs box exists', !!doc.getElementById('log-search'));
+    await typeSearch('log-search', 'logSearch', 'payment');
+    ok('SEARCH logs filters by action text', bodyHtml().indexOf('Payment li') >= 0 && bodyHtml().indexOf('Sale banayi') < 0);
+    await typeSearch('log-search', 'logSearch', '');
+    ok('SEARCH logs clearing restores full list', bodyHtml().indexOf('Payment li') >= 0 && bodyHtml().indexOf('Sale banayi') >= 0);
+
+    // ---- 4. Holds: customer / phone / item ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.holds.push({id:'h-s1', customerName:'Sajjad Bhati', walkinPhone:'03001234567', date:'${T()}', ts:Date.now(), status:'active', advance:1500, total:4230, notes:'', items:[{pid:'p1', name:'Sona Urea', qty:2, unit:'bag', rate:2000}]});
+      DB.holds.push({id:'h-s2', customerName:'Khalid Baloch', walkinPhone:'', date:'${T()}', ts:Date.now(), status:'active', advance:0, total:3000, notes:'', items:[{pid:'p2', name:'Sona DAP', qty:1, unit:'bag', rate:3000}]});
+    `);
+    window.go('holds'); await wait(300);
+    ok('SEARCH holds box exists', !!doc.getElementById('hold-search'));
+    await typeSearch('hold-search', 'holdSearch', 'sajjad');
+    ok('SEARCH holds filters by customer', bodyHtml().indexOf('Sajjad Bhati') >= 0 && bodyHtml().indexOf('Khalid Baloch') < 0);
+    await typeSearch('hold-search', 'holdSearch', 'sona dap');
+    ok('SEARCH holds filters by item', bodyHtml().indexOf('Khalid Baloch') >= 0 && bodyHtml().indexOf('Sajjad Bhati') < 0);
+    await typeSearch('hold-search', 'holdSearch', '');
+    ok('SEARCH holds clearing restores full list', bodyHtml().indexOf('Sajjad Bhati') >= 0 && bodyHtml().indexOf('Khalid Baloch') >= 0);
+
+    // ---- 5. Stock In/Out Audit: product (summary table) ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.products.push({id:'prd-a1', name:'AUDIT UREA', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:4000, cost:3500, stock:10, active:true, alertQty:5, ts:Date.now(), batches:[]});
+      DB.products.push({id:'prd-a2', name:'AUDIT DAP', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:7000, cost:6500, stock:8, active:true, alertQty:5, ts:Date.now(), batches:[]});
+    `);
+    const auditHtml = () => window.eval('vStockAudit()');
+    ok('SEARCH audit box exists', auditHtml().indexOf('audit-search') >= 0);
+    window.eval('auditQ="urea";');
+    ok('SEARCH audit filters summary by product', auditHtml().indexOf('AUDIT UREA') >= 0 && auditHtml().indexOf('AUDIT DAP') < 0);
+    window.eval('auditQ="";');
+    ok('SEARCH audit clearing restores full list', auditHtml().indexOf('AUDIT UREA') >= 0 && auditHtml().indexOf('AUDIT DAP') >= 0);
+    window.go('reports'); await wait(300);
+    ok('SEARCH audit handler works from reports view', await typeSearch('audit-search', 'auditSearch', 'dap') && window.eval('auditQ') === 'dap' && !!doc.getElementById('audit-search'));
+    window.eval('auditQ=""; render();'); await wait(80);
+
+    // ---- 6. Priority Stock (warehouse tab) ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.products.push({id:'prd-p1', name:'PRI UREA', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:4000, cost:3500, stock:10, active:true, alertQty:5, priority:'high', ts:Date.now(), batches:[]});
+      DB.products.push({id:'prd-p2', name:'PRI DAP', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:7000, cost:6500, stock:8, active:true, alertQty:5, priority:'low', ts:Date.now(), batches:[]});
+      wh_tab='priority';
+    `);
+    window.go('warehouse'); await wait(300);
+    ok('SEARCH priority box exists', !!doc.getElementById('wh-pri-search'));
+    await typeSearch('wh-pri-search', 'wh_priSearch', 'urea');
+    ok('SEARCH priority filters by product', bodyHtml().indexOf('PRI UREA') >= 0 && bodyHtml().indexOf('PRI DAP') < 0);
+    await typeSearch('wh-pri-search', 'wh_priSearch', '');
+    ok('SEARCH priority clearing restores full list', bodyHtml().indexOf('PRI UREA') >= 0 && bodyHtml().indexOf('PRI DAP') >= 0);
+
+    // ---- 7. Minimum Stock Query (warehouse tab, threshold input kept) ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.products.push({id:'prd-m1', name:'MIN UREA', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:4000, cost:3500, stock:5, active:true, alertQty:5, ts:Date.now(), batches:[]});
+      DB.products.push({id:'prd-m2', name:'MIN DAP', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:7000, cost:6500, stock:8, active:true, alertQty:5, ts:Date.now(), batches:[]});
+      wh_tab='minstock';
+    `);
+    window.go('warehouse'); await wait(300);
+    ok('SEARCH min-stock box exists + threshold input kept', !!doc.getElementById('wh-min-search') && !!doc.getElementById('wh-min-input'));
+    await typeSearch('wh-min-search', 'wh_minSearch', 'dap');
+    ok('SEARCH min-stock filters by product', bodyHtml().indexOf('MIN DAP') >= 0 && bodyHtml().indexOf('MIN UREA') < 0);
+    await typeSearch('wh-min-search', 'wh_minSearch', '');
+    ok('SEARCH min-stock clearing restores full list', bodyHtml().indexOf('MIN DAP') >= 0 && bodyHtml().indexOf('MIN UREA') >= 0);
+
+    // ---- 8. Company-wise Stock Register (warehouse tab) ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.products.push({id:'prd-r1', name:'REG UREA', manufacturer:'FFC', category:'Fertilizer', unit:'bag', price:4000, cost:3500, stock:10, active:true, alertQty:5, ts:Date.now(), batches:[{id:'bt-r1', batchNo:'B1', qty:10, cost:3500, date:'${T()}', expiry:'2028-08-01', ref:'purchase FFC'}]});
+      DB.products.push({id:'prd-r2', name:'REG DAP', manufacturer:'Engro', category:'Fertilizer', unit:'bag', price:7000, cost:6500, stock:8, active:true, alertQty:5, ts:Date.now(), batches:[{id:'bt-r2', batchNo:'B2', qty:8, cost:6500, date:'${T()}', expiry:'2028-08-01', ref:'purchase Engro'}]});
+      wh_tab='reports';
+    `);
+    window.go('warehouse'); await wait(300);
+    ok('SEARCH register box exists', !!doc.getElementById('wh-reg-search'));
+    await typeSearch('wh-reg-search', 'wh_regSearch', 'engro');
+    ok('SEARCH register filters by company', bodyHtml().indexOf('Engro') >= 0 && bodyHtml().indexOf('FFC') < 0);
+    await typeSearch('wh-reg-search', 'wh_regSearch', 'reg urea');
+    ok('SEARCH register filters by product (register + expiry)', bodyHtml().indexOf('REG UREA') >= 0 && bodyHtml().indexOf('REG DAP') < 0);
+    await typeSearch('wh-reg-search', 'wh_regSearch', '');
+    ok('SEARCH register clearing restores full list', bodyHtml().indexOf('REG UREA') >= 0 && bodyHtml().indexOf('REG DAP') >= 0);
+
+    // ---- 9. Cash Book + Day Book (accounting tabs) ----
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.sales.push({id:'sale-cb1', no:'INV-CB-1', customerName:'Cash Customer', date:'${T()}', ts:Date.now(), items:[{name:'Urea', qty:1, unit:'bag', rate:5000, amount:5000}], subtotal:5000, discount:0, total:5000, paid:5000, cashPaid:5000, due:0, method:'cash', cashier:'admin'});
+      DB.payments.push({id:'pay-cb1', no:'PAY-1', accountId:'', accountName:'WAPDA', type:'out', category:'Electricity', purpose:'Bijli bill', method:'cash', amount:1234, date:'${T()}', ts:Date.now(), status:'cleared'});
+    `);
+    window.go('accounting'); await wait(300);
+    ev('ac_tab="cashbook"; render();'); await wait(100);
+    ok('SEARCH cash book box exists', !!doc.getElementById('ac-cash-search'));
+    await typeSearch('ac-cash-search', 'ac_cashSearch', 'bijli');
+    ok('SEARCH cash book filters by purpose', bodyHtml().indexOf('Bijli bill') >= 0 && bodyHtml().indexOf('Cash Customer') < 0);
+    ok('SEARCH cash book keeps TRUE running balance on filtered row (5000-1234=3766)', bodyHtml().indexOf('3,766') >= 0);
+    await typeSearch('ac-cash-search', 'ac_cashSearch', '');
+    ok('SEARCH cash book clearing restores full list', bodyHtml().indexOf('Bijli bill') >= 0 && bodyHtml().indexOf('Cash Customer') >= 0);
+    ev('ac_tab="daybook"; render();'); await wait(100);
+    ok('SEARCH day book box exists', !!doc.getElementById('ac-day-search'));
+    await typeSearch('ac-day-search', 'ac_daySearch', 'bijli');
+    ok('SEARCH day book filters by purpose', bodyHtml().indexOf('Bijli bill') >= 0 && bodyHtml().indexOf('Cash Customer') < 0);
+    await typeSearch('ac-day-search', 'ac_daySearch', 'cash customer');
+    ok('SEARCH day book filters by party', bodyHtml().indexOf('Cash Customer') >= 0 && bodyHtml().indexOf('Bijli bill') < 0);
+    await typeSearch('ac-day-search', 'ac_daySearch', '');
+    ok('SEARCH day book clearing restores full list', bodyHtml().indexOf('Bijli bill') >= 0 && bodyHtml().indexOf('Cash Customer') >= 0);
+  } catch (e) { ok('SEARCH section threw: ' + (e && e.message || e), false); }
+
+  try {
+    // ---- v1.3.1 Title Case repair + rename cascade + merge fix ----
+    const D = new Date().toISOString().slice(0, 10);
+    const tc = (x) => window.titleCaseName(x);
+    ok('TC titleCase hyphen', tc('LAMBDA-CYHALOTHRIN') === 'Lambda-Cyhalothrin');
+    ok('TC titleCase parens + LTR', tc('KAALI (HUMIC ACID 13.50%) 10 LTR') === 'Kaali (Humic Acid 13.50%) 10 Ltr');
+    ok('TC titleCase keeps EC/SC/WG', tc('GAZZONER 15% EC 500 ML') === 'Gazzoner 15% EC 500 ml' && tc('FINER 50% SC 200 ML') === 'Finer 50% SC 200 ml' && tc('SULPHUR 80% WG 1 KG') === 'Sulphur 80% WG 1 Kg');
+    ok('TC titleCase keeps DAP/NPK/TM', tc('Sona DAP') === 'Sona DAP' && tc('GLANZA (NPK 8:8:6) 500 ML') === 'Glanza (NPK 8:8:6) 500 ml' && tc('TM CANOLA 2KG') === 'TM Canola 2Kg');
+    ok('TC titleCase keeps variety/chemical codes', tc('Wheat ARI-20036') === 'Wheat ARI-20036' && tc('Wheat PS 372') === 'Wheat PS 372' && tc('Arooj 22 JPL') === 'Arooj 22 JPL' && tc('Bromoxynil+MCPA 40% EC 400ml') === 'Bromoxynil+MCPA 40% EC 400ml');
+    ok('TC titleCase digit-led code gets space', tc('ACETAMEPRID 20%SP') === 'Acetameprid 20% SP' && tc('WALTER SUPER 48% sc350ml') === 'Walter Super 48% SC 350ml');
+    ok('TC titleCase units', tc('PUCHING STAR 47% WP 250 GM') === 'Puching Star 47% WP 250 gm' && tc('LAMBDA-CYHALOTHRIN2.5%EC 250ML') === 'Lambda-Cyhalothrin 2.5% EC 250ml');
+    ok('TC titleCase keeps Sona Urea + merge target', tc('Sona Urea') === 'Sona Urea' && tc('Humic Acid 4 Ltr') === 'Humic Acid 4 Ltr');
+    ok('TC titleCase idempotent', tc('Kaali (Humic Acid 13.50%) 10 Ltr') === 'Kaali (Humic Acid 13.50%) 10 Ltr');
+
+    // repair on fixtures: rename + entry-item cascade + collision guard + flag
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.products.push({id:'prd-tc-1', name:'LAMBDA-CYHALOTHRIN2.5%EC 250ML', category:'Pesticide', unit:'bottle', cost:500, price:800, stock:10, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.products.push({id:'prd-tc-2', name:'Sona DAP', category:'Fertilizer', unit:'bag', cost:3800, price:4200, stock:5, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.products.push({id:'prd-tc-3', name:'WHEAT TEST', category:'Seed', unit:'kg', cost:100, price:140, stock:5, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.products.push({id:'prd-tc-4', name:'Wheat Test', category:'Seed', unit:'kg', cost:100, price:140, stock:5, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.sales.push({id:'sale-tc-1', no:'INV-TC-1', date:'${D}', ts:Date.now(), customerId:null, customerName:'Walk-in', walkin:true, walkinPhone:'', items:[{pid:'prd-tc-1', name:'LAMBDA-CYHALOTHRIN2.5%EC 250ML', qty:2, unit:'bottle', rate:800, cost:500, amount:1600}], subtotal:1600, discount:0, total:1600, paid:1600, due:0, cashPaid:1600, method:'cash', cashier:'admin'});
+      DB.purchases.push({id:'pur-tc-1', supplier:'Test Supplier', date:'${D}', ts:Date.now(), status:'received', items:[{pid:'prd-tc-1', name:'LAMBDA-CYHALOTHRIN2.5%EC 250ML', qty:5, unit:'bottle', cost:500, recQty:5}], total:2500});
+      DB.holds.push({id:'hold-tc-1', customerId:'cus-a', customerName:'Test Customer A', status:'active', stockDeducted:true, date:'${D}', ts:Date.now(), items:[{pid:'prd-tc-1', name:'LAMBDA-CYHALOTHRIN2.5%EC 250ML', qty:1, unit:'bottle', rate:800}]});
+    `);
+    window.migrateDB();
+    ok('TC repair renames product', DBget().products.find(p => p.id === 'prd-tc-1').name === 'Lambda-Cyhalothrin 2.5% EC 250ml');
+    ok('TC repair renames old sale item', DBget().sales.find(x => x.no === 'INV-TC-1').items[0].name === 'Lambda-Cyhalothrin 2.5% EC 250ml');
+    ok('TC repair renames old purchase item', DBget().purchases.find(o => o.id === 'pur-tc-1').items[0].name === 'Lambda-Cyhalothrin 2.5% EC 250ml');
+    ok('TC repair renames old hold item', DBget().holds.find(h => h.id === 'hold-tc-1').items[0].name === 'Lambda-Cyhalothrin 2.5% EC 250ml');
+    ok('TC repair leaves amounts alone', DBget().sales.find(x => x.no === 'INV-TC-1').total === 1600 && DBget().sales.find(x => x.no === 'INV-TC-1').items[0].qty === 2 && DBget().sales.find(x => x.no === 'INV-TC-1').items[0].rate === 800 && DBget().sales.find(x => x.no === 'INV-TC-1').items[0].amount === 1600 && DBget().purchases.find(o => o.id === 'pur-tc-1').total === 2500);
+    ok('TC repair leaves already-correct names alone', DBget().products.find(p => p.id === 'prd-tc-2').name === 'Sona DAP');
+    ok('TC collision guard: both colliding products unchanged', DBget().products.find(p => p.id === 'prd-tc-3').name === 'WHEAT TEST' && DBget().products.find(p => p.id === 'prd-tc-4').name === 'Wheat Test');
+    ok('TC repair sets one-time flag', DBget().settings.titleCaseNamesDone === true);
+    ok('TC repair logs the rename', DBget().logs.some(l => l.action === 'Product names Title Case'));
+    window.eval(`DB.products.find(p=>p.id==='prd-tc-1').name='LAMBDA-CYHALOTHRIN2.5%EC 250ML';`);
+    window.migrateDB();
+    ok('TC flag prevents second run', DBget().products.find(p => p.id === 'prd-tc-1').name === 'LAMBDA-CYHALOTHRIN2.5%EC 250ML');
+
+    // saveProduct rename cascade + no-op guard
+    window.eval(`
+      DB.products.push({id:'prd-sp-1', name:'TEST PRODUCT ALPHA', sku:'', manufacturer:'', notes:'', barcode:'', batchNo:'', mfg:'', exp:'', companyId:'', priority:'medium', category:'Pesticide', unit:'bottle', cost:500, price:800, stock:10, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.sales.push({id:'sale-sp-1', no:'INV-SP-1', date:'${D}', ts:Date.now(), customerId:null, customerName:'Walk-in', walkin:true, walkinPhone:'', items:[{pid:'prd-sp-1', name:'TEST PRODUCT ALPHA', qty:1, unit:'bottle', rate:800, cost:500, amount:800}], subtotal:800, discount:0, total:800, paid:800, due:0, cashPaid:800, method:'cash', cashier:'admin'});
+      DB.purchases.push({id:'pur-sp-1', supplier:'Test Supplier', date:'${D}', ts:Date.now(), status:'received', items:[{pid:'prd-sp-1', name:'TEST PRODUCT ALPHA', qty:3, unit:'bottle', cost:500, recQty:3}], total:1500});
+      DB.holds.push({id:'hold-sp-1', customerId:'cus-a', customerName:'Test Customer A', status:'active', stockDeducted:true, date:'${D}', ts:Date.now(), items:[{pid:'prd-sp-1', name:'TEST PRODUCT ALPHA', qty:1, unit:'bottle', rate:800}]});
+    `);
+    window.openProduct('prd-sp-1');
+    await wait(300);
+    doc.getElementById('f-name').value = 'New Name Beta';
+    window.saveProduct('prd-sp-1');
+    await wait(200);
+    ok('SP rename updates product', DBget().products.find(p => p.id === 'prd-sp-1').name === 'New Name Beta');
+    ok('SP rename updates old sale item name', DBget().sales.find(x => x.no === 'INV-SP-1').items[0].name === 'New Name Beta');
+    ok('SP rename updates old purchase item name', DBget().purchases.find(o => o.id === 'pur-sp-1').items[0].name === 'New Name Beta');
+    ok('SP rename updates old hold item name', DBget().holds.find(h => h.id === 'hold-sp-1').items[0].name === 'New Name Beta');
+    ok('SP rename leaves amounts alone', DBget().sales.find(x => x.no === 'INV-SP-1').total === 800);
+    window.eval(`DB.sales.find(x=>x.no==='INV-SP-1').items[0].name='Stale Name';`);
+    window.openProduct('prd-sp-1');
+    await wait(300);
+    window.saveProduct('prd-sp-1');
+    await wait(200);
+    ok('SP no-op save rewrites nothing', DBget().sales.find(x => x.no === 'INV-SP-1').items[0].name === 'Stale Name');
+    window.openProduct('prd-sp-1');
+    await wait(300);
+    doc.getElementById('f-name').value = 'NEW NAME BETA';
+    window.saveProduct('prd-sp-1');
+    await wait(200);
+    ok('SP case-only rename cascades too', DBget().sales.find(x => x.no === 'INV-SP-1').items[0].name === 'NEW NAME BETA');
+
+    // merge: sale item name follows target (was pid-only) + new target name cascades
+    window.eval(`
+      DB.products.push({id:'prd-mg-src', name:'MERGE SOURCE', category:'Pesticide', unit:'bottle', cost:400, price:700, stock:5, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.products.push({id:'prd-mg-tgt', name:'MERGE TARGET', category:'Pesticide', unit:'bottle', cost:450, price:750, stock:5, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.sales.push({id:'sale-mg-1', no:'INV-MG-1', date:'${D}', ts:Date.now(), customerId:null, customerName:'Walk-in', walkin:true, walkinPhone:'', items:[{pid:'prd-mg-src', name:'MERGE SOURCE', qty:1, unit:'bottle', rate:700, cost:400, amount:700}], subtotal:700, discount:0, total:700, paid:700, due:0, cashPaid:700, method:'cash', cashier:'admin'});
+      DB.sales.push({id:'sale-mg-2', no:'INV-MG-2', date:'${D}', ts:Date.now(), customerId:null, customerName:'Walk-in', walkin:true, walkinPhone:'', items:[{pid:'prd-mg-tgt', name:'MERGE TARGET', qty:1, unit:'bottle', rate:750, cost:450, amount:750}], subtotal:750, discount:0, total:750, paid:750, due:0, cashPaid:750, method:'cash', cashier:'admin'});
+    `);
+    const mg = window.mergeProducts('prd-mg-src', 'prd-mg-tgt');
+    ok('MG merge ok', mg.ok === true);
+    ok('MG merge updates sale item pid + name to target', DBget().sales.find(x => x.no === 'INV-MG-1').items[0].pid === 'prd-mg-tgt' && DBget().sales.find(x => x.no === 'INV-MG-1').items[0].name === 'MERGE TARGET');
+    window.eval(`
+      DB.products.push({id:'prd-mg-src2', name:'MERGE SOURCE 2', category:'Pesticide', unit:'bottle', cost:400, price:700, stock:5, batches:[], alertQty:5, active:true, ts:Date.now()});
+      DB.sales.push({id:'sale-mg-3', no:'INV-MG-3', date:'${D}', ts:Date.now(), customerId:null, customerName:'Walk-in', walkin:true, walkinPhone:'', items:[{pid:'prd-mg-src2', name:'MERGE SOURCE 2', qty:1, unit:'bottle', rate:700, cost:400, amount:700}], subtotal:700, discount:0, total:700, paid:700, due:0, cashPaid:700, method:'cash', cashier:'admin'});
+    `);
+    const mg2 = window.mergeProducts('prd-mg-src2', 'prd-mg-tgt', 'Brand New Name');
+    ok('MG merge with new name ok', mg2.ok === true && DBget().products.find(p => p.id === 'prd-mg-tgt').name === 'Brand New Name');
+    ok('MG merge new name reaches target old sale items', DBget().sales.find(x => x.no === 'INV-MG-2').items[0].name === 'Brand New Name');
+    ok('MG merge new name reaches source sale items', DBget().sales.find(x => x.no === 'INV-MG-3').items[0].name === 'Brand New Name');
+
+    // BKUP: saving a sale no longer triggers an immediate backup (daily only)
+    resetDB(); await loginAdmin();
+    window.eval(`
+      DB.products.push({id:'prd-bk-1', name:'Backup Test Product', category:'Pesticide', unit:'bottle', cost:500, price:800, stock:20, batches:[{id:'b-bk-1', qty:20, origQty:20, cost:500, date:'${D}', ref:'purchase Test', expiry:'2027-06-30', batchNo:'B-BK', mfg:''}], alertQty:5, active:true, ts:Date.now()});
+      DB.customers.push({id:'cus-bk-1', name:'Backup Test Customer', phone:'0300-1111111', village:'Village X', accType:'regular', ledgerType:'regular', creditLimit:0, markupRate:0, seasonCloses:[], opening:0, openingDir:'owed', ts:Date.now()});
+    `);
+    const _origBackupNow = window.backupNow;
+    let backupCalls = 0;
+    window.backupNow = function(){ backupCalls++; };
+    const salesBeforeBk = DBget().sales.length;
+    window.eval(`newDraft(); draft.customerId='cus-bk-1'; draft.customerName='Backup Test Customer'; draft.walkin=false; draft.method='cash'; draft.items=[{pid:'prd-bk-1', name:'Backup Test Product', unit:'bottle', qty:1, rate:800}];`);
+    window.saveSale(false);
+    await wait(300);
+    ok('BKUP saving a sale does not trigger backupNow', backupCalls === 0 && DBget().sales.length === salesBeforeBk + 1, 'backupCalls=' + backupCalls + ' sales=' + DBget().sales.length + ' before=' + salesBeforeBk);
+    window.backupNow = _origBackupNow;
+  } catch (e) { ok('TITLECASE section threw: ' + (e && e.message || e), false); }
+
+  // ================= MOBILE — ≤520px responsive CSS (v1.3.1, 9 Dec 2026) =================
+  // jsdom does not apply media queries, so assert the rules exist in the built CSS
+  // text and that key views carry no fixed min-width that would overflow a 360px phone.
+  try {
+    const builtCss = fs.readFileSync(path.join(__dirname, 'src', 'index.html'), 'utf-8');
+    // Two ≤520px blocks exist: the one-line .welcome-feats rule and the full
+    // responsive block — pick the one that starts with the .grid2 rule.
+    let css520 = '';
+    for (const m of builtCss.matchAll(/@media\s*\(\s*max-width\s*:\s*520px\s*\)\s*\{/g)) {
+      const seg = builtCss.slice(m.index, m.index + 1500);
+      if (seg.slice(0, 700).includes('.grid2,.grid3,.grid4{grid-template-columns:1fr}')) { css520 = seg.slice(0, seg.indexOf('\n}\n') + 1); break; }
+    }
+    ok('MOB ≤520px media block exists in built app', !!css520, css520 ? 'block chars=' + css520.length : 'not found');
+    ok('MOB grids collapse to 1 column at ≤520px', /\.grid2\s*,\s*\.grid3\s*,\s*\.grid4\s*\{\s*grid-template-columns\s*:\s*1fr/.test(css520));
+    ok('MOB rows stack to one column at ≤520px (totals stay horizontal)', /\.row:not\(\.tot\):not\(\.small\)\s*\{\s*flex-direction\s*:\s*column/.test(css520));
+    ok('MOB tabs wrap at ≤520px', /\.tabs\s*\{\s*flex-wrap\s*:\s*wrap/.test(css520));
+    ok('MOB toolbars wrap and search takes a full row at ≤520px', /\.toolbar\s*\{\s*flex-wrap\s*:\s*wrap/.test(css520) && /\.toolbar\s+\.grow\s*\{\s*flex\s*:\s*1\s+1\s+100%/.test(css520));
+    ok('MOB tables scroll inside their own box at ≤520px', /table\.tbl\s*\{\s*display\s*:\s*block[^}]*overflow-x\s*:\s*auto/.test(css520));
+    ok('MOB toasts fit the viewport at ≤520px', /#toast-root\s*\{\s*left\s*:\s*12px;\s*right\s*:\s*12px/.test(css520));
+    ok('MOB modal footer wraps at ≤520px', /\.modal-f\s*\{\s*flex-wrap\s*:\s*wrap/.test(css520));
+    // v1.3.1 min-width:0 fix (900px block): grid/flex children may shrink below
+    // their content width, so a wide child (New Sale items table, min-content
+    // ~600px) cannot force the whole card/view past 360px.
+    ok('MOB grid/flex children may shrink (min-width:0) at ≤900px', /\.sale-grid>\*,\.row>\*,\.grid2>\*,\.grid3>\*,\.grid4>\*\s*\{\s*min-width\s*:\s*0/.test(builtCss));
+    // No view HTML forces a fixed min-width wider than a phone.
+    const srcHtml = fs.readFileSync(path.join(__dirname, 'pos-base.html'), 'utf-8');
+    const wideMin = (srcHtml.match(/min-width\s*:\s*(\d+)px/g) || []).map((m) => parseInt(m.replace(/\D+/g, ''), 10)).filter((n) => n > 360);
+    ok('MOB no min-width over 360px in source HTML', wideMin.length === 0, 'wide=' + wideMin.join(','));
+    // Settings view: outer row has no fixed width, so it can stack on mobile.
+    await loginAdmin();
+    window.go('settings'); await wait(500);
+    const setHtml = doc.getElementById('view-body').innerHTML || '';
+    ok('MOB settings view has no fixed-width inline style', !/min-width\s*:\s*[4-9]\d\dpx/.test(setHtml) && !/width\s*:\s*[4-9]\d\dpx/.test(setHtml));
+    window.go('dashboard'); await wait(100);
+  } catch (e) { ok('MOBILE section threw: ' + (e && e.message || e), false); }
 
   } catch (e) {
     t.push(['FAIL exception: ' + (e && e.stack || e), false]);

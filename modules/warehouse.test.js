@@ -57,6 +57,9 @@ function eq(a, b, msg){ if (a !== b) throw new Error((msg || '') + ' expected ' 
   // ---- load the module + apply the integration shim ----
   window.eval(moduleSrc);
   window.eval('session={name:"Test Admin", role:"admin"}');
+  // v1.3.1: wh_transferStock / wh_reverseTransfer are billing-gated, so the
+  // suite tests a LICENSED shop (same seed as counter.test.js).
+  window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()};`);
   window.eval(`DB.settings.setupDone=true; DB.settings.shopName="Test Shop";`);
   // E1/E2: collections + settings + defaults (mirror of seedDB/migrateDB spec)
   window.eval(`
@@ -107,6 +110,14 @@ function eq(a, b, msg){ if (a !== b) throw new Error((msg || '') + ' expected ' 
       {id:'bt-e2', qty:10, origQty:10, cost:100, date:'2026-06-01', ref:'purchase', expiry:'${EXP10}', batchNo:'E-2', mfg:'', warehouseId:'wh-shop'}
     ]});
     DB.purchases.push({id:'pur-test-1', date:'2026-06-01', ts:Date.now(), supplier:'Test Agro Co', status:'received', total:4000, advance:4000, balance:0, items:[{name:'TEST REG FERT', qty:10, unit:'bag', cost:400, amount:4000, recQty:10, batchNo:'', mfg:'', exp:''}]});
+    DB.products.push({id:'prd-batchlink', name:'TEST BATCHLINK', sku:'BL-1', category:'Seed', manufacturer:'', unit:'bag', cost:100, price:150, stock:20, alertQty:5, active:true, priority:'medium', companyId:'', ts:Date.now(), batches:[
+      {id:'bt-bl1', qty:20, origQty:20, cost:100, date:'2026-06-01', ref:'purchase', expiry:'', batchNo:'BL-1', mfg:'', warehouseId:'wh-shop'}
+    ]});
+    DB.products.push({id:'prd-frozen', name:'TEST FROZEN', sku:'FRZ-1', category:'Seed', manufacturer:'', unit:'bag', cost:100, price:150, stock:20, alertQty:5, active:true, priority:'medium', companyId:'', ts:Date.now(), batches:[
+      {id:'bt-frz-shop', qty:10, origQty:10, cost:100, date:'2026-06-01', ref:'purchase', expiry:'', batchNo:'', mfg:'', warehouseId:'wh-shop'},
+      {id:'bt-frz-godown', qty:10, origQty:10, cost:100, date:'2026-06-01', ref:'purchase', expiry:'', batchNo:'', mfg:'', warehouseId:'wh-godown'}
+    ]});
+    DB.purchases.push({id:'pur-batchlink', date:'2026-06-01', ts:Date.now(), supplier:'Test Supplier', status:'received', total:2000, advance:2000, balance:0, items:[{name:'TEST BATCHLINK', qty:20, unit:'bag', cost:100, amount:2000, recQty:20, batchIds:[{bid:'bt-bl1', qty:20}]}]});
     DB.sales.push({id:'sale-test-1', no:'INV-TEST-0001', date:'2026-06-02', ts:Date.now(), customerId:null, customerName:'Walk-in', walkin:true, walkinPhone:'', items:[{pid:'prd-reg', name:'TEST REG FERT', qty:5, unit:'bag', rate:500, cost:400, amount:2500, batches:[]}], subtotal:2500, discount:0, discPct:0, total:2500, paid:2500, due:0, cashPaid:2500, method:'cash', by:'admin', cashier:'Test Admin'});
   `);
 
@@ -212,32 +223,155 @@ function eq(a, b, msg){ if (a !== b) throw new Error((msg || '') + ' expected ' 
     assert(window.wh_isExpired(dest), 'dest batch not flagged expired');
   });
 
+  test('M-G9 wh_transferStock refused without an active licence (no mutation)', () => {
+    const p = P('prd-trf');
+    const before = DBget().stockTransfers.length;
+    window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB', type:'yearly', activatedAt:Date.now(), expiresAt:Date.now()-86400000, status:'active', lastCheck:Date.now()};`);
+    const r = window.wh_transferStock('prd-trf', 'bt-trf1', 'wh-shop', 'wh-godown', 5, 'blocked');
+    assert(!r.ok, 'transfer allowed on expired licence');
+    eq(B(p, 'bt-trf1').qty, 70, 'source batch mutated by blocked transfer');
+    eq(DBget().stockTransfers.length, before, 'blocked transfer logged');
+    window.eval(`DB.settings.license = {key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()};`);
+  });
+
+  test('M-G9 wh_transferStock refused for non-admin + locked product', () => {
+    window.eval(`session={name:"Staff X", role:"staff", permissions:{sell:true,pay:true,books:false,reports:false,settings:false}};`);
+    let r = window.wh_transferStock('prd-trf', 'bt-trf1', 'wh-shop', 'wh-godown', 5, '');
+    assert(!r.ok, 'staff transfer allowed');
+    window.eval(`session={name:"Test Admin", role:"admin"};`);
+    window.eval(`DB.products.find(p=>p.id==='prd-trf').locked = true; DB.products.find(p=>p.id==='prd-trf').lockReason = 'Audit lock';`);
+    r = window.wh_transferStock('prd-trf', 'bt-trf1', 'wh-shop', 'wh-godown', 5, '');
+    assert(!r.ok, 'transfer of locked product allowed');
+    eq(B(P('prd-trf'), 'bt-trf1').qty, 70, 'locked product mutated');
+    window.eval(`DB.products.find(p=>p.id==='prd-trf').locked = false;`);
+  });
+
+  test('M-M6 transfer splits the purchase batchIds entry + stores destBatchId', () => {
+    const r = window.wh_transferStock('prd-batchlink', 'bt-bl1', 'wh-shop', 'wh-godown', 8, 'batchIds test');
+    assert(r.ok, 'transfer failed: ' + r.msg);
+    assert(r.transfer.destBatchId, 'transfer record has no destBatchId');
+    const p = P('prd-batchlink');
+    const dest = p.batches.find(b => b.id === r.transfer.destBatchId);
+    assert(dest && dest.qty === 8 && dest.warehouseId === 'wh-godown', 'dest batch wrong');
+    eq(B(p, 'bt-bl1').qty, 12, 'source batch qty');
+    const pur = DBget().purchases.find(o => o.id === 'pur-batchlink');
+    const ids = pur.items[0].batchIds;
+    const srcLink = ids.find(x => x.bid === 'bt-bl1');
+    const dstLink = ids.find(x => x.bid === r.transfer.destBatchId);
+    eq(srcLink && srcLink.qty, 12, 'purchase batchIds source entry not split');
+    eq(dstLink && dstLink.qty, 8, 'purchase batchIds dest entry missing');
+    eq(ids.reduce((a, x) => a + x.qty, 0), 20, 'purchase batchIds total changed');
+  });
+
+  test('wh_reverseTransfer moves stock back + logs a linked reversal (no double reverse)', () => {
+    const orig = DBget().stockTransfers.find(t => t.productId === 'prd-batchlink');
+    assert(orig && orig.destBatchId, 'no transfer to reverse');
+    const r = window.wh_reverseTransfer(orig.id);
+    assert(r.ok, 'reverse failed: ' + r.msg);
+    const p = P('prd-batchlink');
+    eq(B(p, 'bt-bl1').qty, 20, 'source batch not restored');
+    assert(!p.batches.find(b => b.id === orig.destBatchId), 'dest batch still exists after reverse');
+    eq(p.stock, 20, 'total stock changed by reverse');
+    const rev = r.transfer;
+    eq(rev.reverses, orig.id, 'reversal does not link the original');
+    eq(rev.fromWarehouseId, 'wh-godown', 'reversal from-warehouse wrong');
+    eq(rev.toWarehouseId, 'wh-shop', 'reversal to-warehouse wrong');
+    eq(rev.destBatchId, 'bt-bl1', 'reversal destBatchId wrong');
+    const origNow = DBget().stockTransfers.find(t => t.id === orig.id);
+    eq(origNow.reversedBy, rev.id, 'original not marked reversedBy');
+    const pur = DBget().purchases.find(o => o.id === 'pur-batchlink');
+    const ids = pur.items[0].batchIds;
+    eq(ids.length, 1, 'purchase batchIds not merged back');
+    eq(ids[0].bid, 'bt-bl1', 'purchase batchIds points at wrong batch after reverse');
+    eq(ids[0].qty, 20, 'purchase batchIds qty wrong after reverse');
+    const r2 = window.wh_reverseTransfer(orig.id);
+    assert(!r2.ok, 'double reverse allowed');
+  });
+
+  test('wh_reverseTransfer refused when the destination batch no longer holds the qty', () => {
+    const r = window.wh_transferStock('prd-batchlink', 'bt-bl1', 'wh-shop', 'wh-godown', 8, 'reverse-block test');
+    assert(r.ok, 'setup transfer failed: ' + r.msg);
+    const p = P('prd-batchlink');
+    window.consumeFIFO(p, 5, r.transfer.destBatchId); // sell 5 from the dest batch
+    const rr = window.wh_reverseTransfer(r.transfer.id);
+    assert(!rr.ok, 'reverse allowed although dest batch holds only 3 of 8');
+    eq(B(p, r.transfer.destBatchId).qty, 3, 'blocked reverse mutated the dest batch');
+  });
+
+  test('warehouse delete allowed after stock moved out (transfers no longer block it)', () => {
+    window.eval(`DB.warehouses.push({id:'wh-tmpdel', name:'Tmp Delete WH', type:'godown', address:'', active:true, ts:Date.now()});`);
+    const r1 = window.wh_transferStock('prd-batchlink', 'bt-bl1', 'wh-shop', 'wh-tmpdel', 10, 'delete test in');
+    assert(r1.ok, 'transfer in failed: ' + r1.msg);
+    window.wh_deleteWarehouse('wh-tmpdel');
+    assert(DBget().warehouses.find(w => w.id === 'wh-tmpdel'), 'warehouse deleted while it still held stock');
+    const r2 = window.wh_transferStock('prd-batchlink', r1.transfer.destBatchId, 'wh-tmpdel', 'wh-shop', 10, 'delete test out');
+    assert(r2.ok, 'transfer out failed: ' + r2.msg);
+    eq(window.wh_stockInWarehouse(P('prd-batchlink'), 'wh-tmpdel'), 0, 'stock still in warehouse after move-out');
+    const u = window.wh_warehouseInUse('wh-tmpdel');
+    eq(u.batches, 0, 'warehouseInUse still counts batches');
+    eq(u.transfers, 0, 'warehouseInUse still counts spent transfers');
+    window.wh_deleteWarehouse('wh-tmpdel');
+    assert(!DBget().warehouses.find(w => w.id === 'wh-tmpdel'), 'warehouse NOT deletable after stock moved out');
+  });
+
+  test('M-S18 deactivated-warehouse stock is frozen: not sellable, FEFO never touches it', () => {
+    const p = P('prd-frozen');
+    eq(window.wh_sellableQty(p), 20, 'sellable before deactivation');
+    window.eval(`DB.warehouses.find(w=>w.id==='wh-godown').active=false;`);
+    eq(window.wh_sellableQty(p), 10, 'sellable still counts frozen godown stock');
+    const used = window.consumeFIFO(p, 5);
+    eq(used.length, 1, 'FEFO took from more than one batch');
+    eq(used[0].bid, 'bt-frz-shop', 'FEFO consumed frozen godown stock');
+    eq(B(p, 'bt-frz-godown').qty, 10, 'frozen batch qty changed');
+    const v = window.wh_validateSaleBatches([{ pid: 'prd-frozen', qty: 11 }]);
+    assert(!v.ok, 'sale of 11 passed with only 10 sellable');
+    window.eval(`DB.warehouses.find(w=>w.id==='wh-godown').active=true;`);
+    eq(window.wh_sellableQty(p), 15, 'sellable after reactivation (5 shop + 10 godown)');
+  });
+
   // ---- FEFO ----
-  test('FEFO consumes earliest-expiring batch first (not oldest date)', () => {
+  test('FEFO v1.3.1: undated batches first (oldest date), then earliest expiry', () => {
     const p = P('prd-fefo');
     const used = window.consumeFIFO(p, 15);
     eq(used.length, 2, 'used entries');
-    eq(used[0].bid, 'bt-new', 'first consumed should be earliest expiry (bt-new, +10d)');
+    eq(used[0].bid, 'bt-noexp', 'first consumed should be the undated batch (bt-noexp)');
     eq(used[0].qty, 10, 'first take qty');
-    eq(used[1].bid, 'bt-old', 'second consumed should be next expiry (bt-old, +30d)');
+    eq(used[1].bid, 'bt-new', 'second consumed should be earliest expiry (bt-new, +10d)');
     eq(used[1].qty, 5, 'second take qty');
-    eq(B(p, 'bt-old').qty, 5, 'bt-old remainder');
-    assert(!B(p, 'bt-new'), 'emptied batch not removed');
-    eq(B(p, 'bt-noexp').qty, 10, 'no-expiry batch touched too early');
+    eq(B(p, 'bt-old').qty, 10, 'bt-old remainder');
+    eq(B(p, 'bt-new').qty, 5, 'bt-new remainder');
+    assert(!B(p, 'bt-noexp'), 'emptied undated batch not removed');
+  });
+
+  test('FEFO v1.3.1 KAALI case: old undated batch sells before new cheap dated batch', () => {
+    window.eval(`
+      DB.products.push({id:'prd-kaali', name:'TEST KAALI', sku:'KAA-1', category:'Pesticide', manufacturer:'', unit:'ltr', cost:750, price:1650, stock:10, alertQty:5, active:true, priority:'medium', companyId:'', ts:Date.now(), batches:[
+        {id:'bt-kaali-old', qty:5, origQty:5, cost:2500, date:'2026-10-28', ref:'purchase old', expiry:'', batchNo:'K-OLD', mfg:'', warehouseId:'wh-shop'},
+        {id:'bt-kaali-new', qty:5, origQty:5, cost:750, date:'2026-12-01', ref:'purchase new', expiry:'2028-08-01', batchNo:'K-NEW', mfg:'', warehouseId:'wh-shop'}
+      ]});
+    `);
+    const p = P('prd-kaali');
+    const used = window.consumeFIFO(p, 1);
+    eq(used.length, 1, 'used entries');
+    eq(used[0].bid, 'bt-kaali-old', 'new cheap dated batch consumed before old undated stock (KAALI INV-20261202-0002)');
+    eq(used[0].cost, 2500, 'recorded cost should be the old-batch FIFO cost 2500, not 750');
+    eq(B(p, 'bt-kaali-new').qty, 5, 'new batch touched too early');
   });
 
   test('FEFO skips expired batches', () => {
     const p = P('prd-fefo');
-    // remaining sellable: bt-old 5 + bt-noexp 10 = 15; expired: bt-exp 6 + godown 4
+    // remaining sellable: bt-old 10 + bt-new 5 = 15; expired: bt-exp 6 + godown 4
     const used = window.consumeFIFO(p, 15);
     const usedQty = used.reduce((a, u) => a + u.qty, 0);
     eq(usedQty, 15, 'consumed qty');
+    eq(used[0].bid, 'bt-new', 'dated batches still order by earliest expiry first');
+    eq(used[1].bid, 'bt-old', 'second dated batch wrong');
     assert(!used.some(u => u.bid === 'bt-exp'), 'expired batch consumed');
     eq(B(p, 'bt-exp').qty, 6, 'expired batch qty changed');
     eq(p.stock, 10, 'stock should be expired-only remainder');
   });
 
-  test('FEFO: no-expiry batches consumed last', () => {
+  test('FEFO: only expired stock left — nothing consumed', () => {
     const p = P('prd-fefo');
     // only expired stock left (10); a further consume takes nothing
     const used = window.consumeFIFO(p, 5);

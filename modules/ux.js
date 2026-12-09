@@ -28,6 +28,25 @@ let ux_supArea = "all", ux_supBal = "all", ux_supQ = "";
 /* Articles in simple Roman Urdu + English — har article: title, keywords
    (search ke liye), steps (numbered), tip (optional). */
 const UX_ARTICLES = [
+  {id:"whatsnew", title:"Nayi cheezein (v1.3.1) — What's new in v1.3.1",
+   keywords:"nayi new v1.3.1 batch fefo preview reminder merge alias backup search sidebar new sale naam title low stock",
+   steps:["Batch / FEFO preview — New Sale me product chunte hi dikhta hai ke kaunsi batch (kis cost par) pehle bikegi — save karne se pehle hi pata chal jata hai. FEFO ka matlab: jo batch pehle expire hogi, wo pehle bikegi.",
+    "Udhaar reminders — Dashboard par Udhaar Reminders card me overdue promises ki list banti hai, WhatsApp message pehle se likha hua milta hai — aap khud Send dabate hain, app khud kabhi message nahi bhejta.",
+    "Product Merge + aliases — ek hi product do suppliers se alag naam se aaye to Inventory me Merge Products dabayein (sirf Admin): stock aur batches ek ho jate hain, purane naam alias ban kar search me milte rehte hain.",
+    "Daily auto-backup — rozana ek backup file khud banti hai (Desktop par silent, web par reminder). Settings > Backup & Restore me Daily auto-backup tick honi chahiye.",
+    "Search bars har jagah — Purchases, Price List, Activity Log, Stock, Cash Book, Day Book aur baki views me bhi search box aa gaya hai; Ctrl+K se poori app me search karein.",
+    "Sidebar tartib — New Sale ab sidebar me doosre number par hai; tabs rozana istemal ke hisab se lage hain, kam istemal wale / Admin items (Logs, Users, Settings, Guide) neeche hain.",
+    "Product naam Title Case — har product ka naam ab Title Case me dikhta hai (jaise 'Sona DAP', 'Sulphur 80% WG 1 Kg'). Inventory me naam badlein to purani sale, purchase aur hold me bhi wohi naam aa jata hai.",
+    "Low Stock rule — Sale OFF product ab Low Stock list me nahi aata; wo bechna band hai, is liye dobara mangwane ka alert bhi nahi aata."],
+   tip:"Ye sab v1.3.1 me naya hai — purana data bilkul waisa hi rehta hai, kuch nahi badalta."},
+  {id:"shortcuts", title:"Keyboard shortcuts — F1 se F12, Ctrl+K aur baki",
+   keywords:"shortcut keyboard f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 ctrl k enter save",
+   steps:["Views kholne ke liye: F1 Dashboard, F2 New Sale, F3 Sales, F4 Payments, F5 Inventory, F6 Purchases, F7 Suppliers, F8 Reports, F9 Settings, F10 Accounts (Khata), F11 Recovery (Udhaar Recovery). Ye keys app me kahin se bhi chalti hain — kisi field me type karte waqt bhi.",
+    "F12 Sync Now — sheet / license server se data layein + bhejein (Settings me Abhi Sync Karein button bhi yehi kaam karta hai).",
+    "Ctrl+K — global search box khulta hai (us par focus aa jata hai aur likha text select ho jata hai); product, sale, customer, supplier, payment — sab dhoondein. Search me upar/neeche arrow se chunein, Enter se kholein.",
+    "New Sale me: Ctrl+Enter — sale save karein. 1 Cash, 2 Bank, 3 Credit, 4 Split — payment method badlein; ye 1-4 keys sirf New Sale me chalti hain, aur sirf tab jab aap kisi field me type na kar rahe hon.",
+    "Alt+H — amounts chhupayein / dikhayein. Ctrl+S — data save karein. Esc — khula hua popup / modal band karein (kahin se bhi). Tab — agla button / field. Enter — daba hua button."],
+   tip:"F12 dabane se pehle Settings me koi unsaved change ho to wo pehle save ho jati hai — kuch zaya nahi hota."},
   {id:"start", title:"Shuruaat — pehli dafa app kaise set karein (Getting started)",
    keywords:"setup shuruaat start pehli dafa shop name pin licence",
    steps:["Pehli dafa app kholein to Welcome screen aayegi — license key likh kar Activate dabayein, phir Setup screen aayegi: Shop Name, Phones, Address aur Dealer Licence Number likhein, phir apna Admin username + password banayein aur Save dabayein.",
@@ -68,10 +87,10 @@ const UX_ARTICLES = [
     "Dashboard par bhi aaj ka profit, udhaar aur Cash in Hand nazar aata hai."],
    tip:"Profit tabhi sahi hoga jab purchase cost sahi likhi ho — cost ghalat ho to profit bhi ghalat niklega."},
   {id:"backup", title:"Backup kaise lein — Take a backup",
-   keywords:"backup save data mehfooz restore drive",
-   steps:["Upar Backup Now button dabayein — backup file download ho jayegi (PC par Documents/Agri Mall POS/backups me save hoti hai).",
+   keywords:"backup save data mehfooz restore drive daily auto",
+   steps:["Upar Backup Now button dabayein — PC par backup file Documents/Agri Mall POS/backups me save ho jati hai (download nahi hoti), web par file download ho jayegi.",
     "Backup file ko WhatsApp (khud ko message), USB ya doosre mobile me bhi rakhein.",
-    "Roz backup lein — aaj backup na ho to upar warning banner aa jata hai.",
+    "Daily auto-backup ON ho (Settings > Backup & Restore) to rozana backup khud ho jata hai — Desktop par silent file banti hai, web par ek dafa reminder aata hai. Aik din miss ho jaye to upar warning banner aa jata hai.",
     "Google Drive backup ke liye Settings me Drive folder ka path save karein, phir Backup to Drive dabayein (Drive for Desktop PC par installed hona chahiye).",
     "Restore ke liye Settings > Backup & Restore me backup file chunein (sirf Admin). Pehle maujooda data ka safety backup khud ban jata hai."],
    tip:"Backup file ke baghair laptop kharab ya chori hone par data wapas NAHI mil sakta — roz backup lein."},
@@ -100,12 +119,14 @@ const UX_ARTICLES = [
     "Khata clients ki payments kharcha NAHI hoti — sirf Shop/Home wali Payment Out expense me gin-ti hai."],
    tip:"Dasti Advance (kisi ko di gayi raqam jo wapas aani hai) kharcha nahi hai — wo alag card me 'Wapis aana baqi' dikhta hai."},
   {id:"inventory", title:"Stock, expiry aur Sale OFF — Inventory & expiry",
-   keywords:"inventory stock expiry khatam sale off low alert batch",
+   keywords:"inventory stock expiry khatam sale off low alert batch naam rename",
    steps:["Sidebar se Inventory kholein — har product ka stock, cost, price aur category nazar aayegi.",
     "Product par click kar ke Edit karein: price, stock alert qty, expiry date.",
     "Expiry Alert card (Dashboard) batata hai ke agle 30 din me kya expire ho raha hai — pehle wo bechein (FEFO).",
     "Jo product abhi nahi bechna, us ka Sale OFF kar dein — wo bill me nahi aayega.",
-    "Stock kam ho to Low Stock list me nazar aayega — waqt par order karein."],
+    "Sale OFF product Low Stock list me nahi aata — wo bechna band hai, is liye dobara mangwane ka alert nahi aata.",
+    "Stock kam ho to Low Stock list me nazar aayega — waqt par order karein.",
+    "Product ka naam sirf Inventory me badlein — naam badalte hi purani sale, purchase aur hold me bhi wohi naam aa jayega. Naam kisi aur jagah se nahi badalta."],
    tip:"Expiry date purchase ke waqt hi likh dein — baad me har batch ki expiry alag se dekh sakte hain."},
   {id:"suppliers", title:"Supplier khata aur payment — Suppliers",
    keywords:"supplier company dena payment ledger khata order",
@@ -196,6 +217,7 @@ function ux_applyTheme(){
   }catch(e){}
 }
 function ux_setTheme(preset, primary, accent){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin theme badal sakta hai.", "err"); return; }
   if(!DB.settings.theme) DB.settings.theme = {preset:"default", primary:"#0e5c3f", accent:"#a86a12"};
   const t = DB.settings.theme;
@@ -257,6 +279,7 @@ function ux_driveStatusText(){
   return t ? ("Aakhri Drive backup: " + fmtDateTime(t)) : "Abhi Drive backup nahi hua";
 }
 function ux_driveBackup(auto){
+  if(!auto && !isAdmin()){ toast("Sirf Admin Drive backup kar sakta hai.", "err"); return Promise.resolve(false); }
   const dir = (DB.settings.driveFolderPath || "").trim();
   if(!dir){ if(!auto) toast("Pehle Settings me Google Drive folder ka path save karein.", "err"); return Promise.resolve(false); }
   const fname = ux_driveFileName();
@@ -507,6 +530,7 @@ function ux_demoCount(){
 }
 function ux_demoExists(){ return ux_demoCount().total > 0; }
 function ux_loadDemoData(){
+  if(typeof License!=="undefined" && !License.requireBilling()) return false;
   if(!isAdmin()){ toast("Sirf Admin demo data load kar sakta hai.", "err"); return false; }
   if(ux_demoExists()){ toast("Demo data pehle se maujood hai — dobara load nahi hoga.", "err"); return false; }
   const t = Date.now();
@@ -789,6 +813,7 @@ function ux_loadDemoData(){
   return true;
 }
 function ux_wipeDemoData(){
+  if(typeof License!=="undefined" && !License.requireBilling()) return false;
   if(!isAdmin()){ toast("Sirf Admin demo data delete kar sakta hai.", "err"); return false; }
   if(!ux_demoExists()){ toast("Koi demo data nahi hai.", ""); return false; }
   if(!confirm("Saara DEMO data delete ho jayega (demo wali entries). Asli data ko kuch nahi hoga. Continue?")) return false;
@@ -824,32 +849,46 @@ function ux_demoSettingsHtml(){
    hi un ki meaningful "category" hai). WS2 ledger/report views ka kaam
    yahan duplicate NAHI hai — sirf LIST filters hain.
    Integrator vAccounts/vSuppliers me lagayein (INTEGRATION E10/E11). */
+/* Area groups canonical key (ac_normArea) se — "Chak No 173TDA", "173/TDA",
+   "Chak NO 173 TDA" aik hi option ban-te hain; label sab se common raw
+   spelling (ac_areaLabel) hoti hai. Koi hardcoded chak list nahi. */
+function ux_areaKeyOf(v){ return (typeof ac_normArea==="function"?ac_normArea(v):String(v||"").trim().toLowerCase())||""; }
+function ux_areaGroups(rows){
+  const g={};
+  (rows||[]).forEach(r=>{ const raw=String(r.village||"").trim(); const k=ux_areaKeyOf(raw); if(!g[k]) g[k]={key:k, raws:{}}; const lbl=raw||"\u2014 No village \u2014"; g[k].raws[lbl]=(g[k].raws[lbl]||0)+1; });
+  return Object.values(g).map(x=>{
+    const rs=Object.keys(x.raws).map(r=>({areaRaw:r}));
+    const label=(typeof ac_areaLabel==="function"?ac_areaLabel(rs):rs[0].areaRaw);
+    const count=Object.values(x.raws).reduce((a,b)=>a+b,0);
+    return {key:x.key, label:label, count:count};
+  }).sort((a,b)=>a.label.localeCompare(b.label));
+}
 function ux_accAreaCounts(){
   const m = {};
-  (DB.customers || []).forEach(c => { const v = (c.village || "").trim() || "\u2014 No village \u2014"; m[v] = (m[v] || 0) + 1; });
+  ux_areaGroups(DB.customers || []).forEach(g => { m[g.key] = g.count; });
   return m;
 }
 function ux_accFiltered(list){
   return (list || []).filter(c => {
-    if(ux_accArea !== "all" && ((c.village || "").trim() || "\u2014 No village \u2014") !== ux_accArea) return false;
+    if(ux_accArea !== "all" && ux_areaKeyOf(c.village) !== ux_accArea) return false;
     if(ux_accType !== "all" && (c.accType || "regular") !== ux_accType) return false;
     if(ux_accLedger !== "all" && (c.ledgerType || "regular") !== ux_accLedger) return false;
     return true;
   });
 }
 function ux_accSetFilter(kind, val){
-  if(kind === "area") ux_accArea = val;
+  if(kind === "area") ux_accArea = (val === "all") ? "all" : ux_areaKeyOf(val);
   else if(kind === "type") ux_accType = val;
   else if(kind === "ledger") ux_accLedger = val;
   render();
 }
 function ux_accClearFilters(){ ux_accArea = "all"; ux_accType = "all"; ux_accLedger = "all"; render(); }
 function ux_accFilterRow(){
-  const areas = ux_accAreaCounts();
+  const areas = ux_areaGroups(DB.customers || []);
   const n = DB.customers.length;
   const nType = t => DB.customers.filter(c => (c.accType || "regular") === t).length;
   const nLed = t => DB.customers.filter(c => (c.ledgerType || "regular") === t).length;
-  const areaOpts = Object.keys(areas).sort().map(v => '<option value="' + esc(v) + '"' + (ux_accArea === v ? " selected" : "") + '>' + esc(v) + ' (' + areas[v] + ')</option>').join("");
+  const areaOpts = areas.map(g => '<option value="' + esc(g.key) + '"' + (ux_accArea === g.key ? " selected" : "") + '>' + esc(g.label) + ' (' + g.count + ')</option>').join("");
   const any = ux_accArea !== "all" || ux_accType !== "all" || ux_accLedger !== "all";
   return '<div class="toolbar">'
     + '<label style="margin:0">Area:</label><select style="max-width:220px" onchange="ux_accSetFilter(\'area\',this.value)"><option value="all">Sab areas (' + n + ')</option>' + areaOpts + '</select>'
@@ -860,12 +899,12 @@ function ux_accFilterRow(){
 }
 function ux_supAreaCounts(){
   const m = {};
-  (DB.suppliers || []).forEach(s => { const v = (s.village || "").trim() || "\u2014 No village \u2014"; m[v] = (m[v] || 0) + 1; });
+  ux_areaGroups(DB.suppliers || []).forEach(g => { m[g.key] = g.count; });
   return m;
 }
 function ux_supFiltered(list){
   return (list || []).filter(s => {
-    if(ux_supArea !== "all" && ((s.village || "").trim() || "\u2014 No village \u2014") !== ux_supArea) return false;
+    if(ux_supArea !== "all" && ux_areaKeyOf(s.village) !== ux_supArea) return false;
     if(ux_supBal !== "all"){
       const b = supBalance(s);
       if(ux_supBal === "due" && !(b > 0)) return false;
@@ -877,17 +916,17 @@ function ux_supFiltered(list){
   });
 }
 function ux_supSetFilter(kind, val){
-  if(kind === "area") ux_supArea = val;
+  if(kind === "area") ux_supArea = (val === "all") ? "all" : ux_areaKeyOf(val);
   else if(kind === "bal") ux_supBal = val;
   render();
 }
 function ux_supSearch(el){ const pos = el.selectionStart; ux_supQ = el.value; render(); keepSearchFocus("sup-search", pos); }
 function ux_supClearFilters(){ ux_supArea = "all"; ux_supBal = "all"; ux_supQ = ""; render(); }
 function ux_supFilterRow(){
-  const areas = ux_supAreaCounts();
+  const areas = ux_areaGroups(DB.suppliers || []);
   const n = DB.suppliers.length;
   const nBal = k => DB.suppliers.filter(s => { const b = supBalance(s); return k === "due" ? b > 0 : k === "advance" ? b < 0 : b === 0; }).length;
-  const areaOpts = Object.keys(areas).sort().map(v => '<option value="' + esc(v) + '"' + (ux_supArea === v ? " selected" : "") + '>' + esc(v) + ' (' + areas[v] + ')</option>').join("");
+  const areaOpts = areas.map(g => '<option value="' + esc(g.key) + '"' + (ux_supArea === g.key ? " selected" : "") + '>' + esc(g.label) + ' (' + g.count + ')</option>').join("");
   const any = ux_supArea !== "all" || ux_supBal !== "all" || ux_supQ !== "";
   return '<div class="card mb"><div class="toolbar" style="margin-bottom:0">'
     + '<input class="grow" id="sup-search" placeholder="Search name / phone / village..." value="' + esc(ux_supQ) + '" oninput="ux_supSearch(this)" autocomplete="off">'

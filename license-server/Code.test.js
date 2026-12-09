@@ -224,6 +224,14 @@ const chkOther = post({ action: 'check', key: k1.key, machineId: 'PC-2' });
 check('check second PC binds slot 2', chkOther.ok === true, chkOther);
 const chkThird = post({ action: 'check', key: k1.key, machineId: 'PC-3' });
 check('check third PC rejected (2-device limit)', chkThird.ok === false, chkThird);
+
+// v1.3.1: checksum validated server-side, before sheet lookup
+const badKey = k1.key.slice(0, -1) + (k1.key.slice(-1) === 'A' ? 'B' : 'A');
+check('tampered key checksum differs from issued key', badKey !== k1.key);
+const actBad = post({ action: 'activate', key: badKey, machineId: 'PC-1' });
+check('activate rejects bad checksum', actBad.ok === false && /checksum/i.test(actBad.error || ''), actBad);
+const chkBad = post({ action: 'check', key: badKey, machineId: 'PC-1' });
+check('check rejects bad checksum', chkBad.ok === false && /checksum/i.test(chkBad.error || ''), chkBad);
 const ext = post({ action: 'admin', op: 'extend', passcode: 'test1234', key: k1.key });
 check('extend ok', ext.ok === true && ext.expiresAt > act.expiresAt, ext);
 check('resetMachine ok', post({ action: 'admin', op: 'resetMachine', passcode: 'test1234', key: k1.key }).ok === true);
@@ -273,6 +281,24 @@ check('activate for activity ok', act3.ok === true, act3);
 const act2 = post({ action: 'admin', op: 'activity', passcode: 'newpass99' });
 check('activity logs activation newest first', act2.activity[0].action === 'activated' && act2.activity[1].action === 'issued', act2);
 
+// v1.3.1: server daysLeft exact (floor) + expiry at the real time.
+// Placed AFTER the activity-order test: issue+activate log 2 more events
+// and would interleave with k3's pair in the newest-first assertion.
+const kExpSoon = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Expiry Shop', type: 'year' } });
+check('issue expiry-test key ok', kExpSoon.ok === true, kExpSoon);
+const actExp = post({ action: 'activate', key: kExpSoon.key, machineId: 'PC-1' });
+check('activate expiry-test key ok', actExp.ok === true, actExp);
+const expRowSoon = rows.find(r => r[0] === kExpSoon.key);
+expRowSoon[8] = Date.now() + 5 * 3600000;
+const chkSoon = post({ action: 'check', key: kExpSoon.key, machineId: 'PC-1' });
+check('check expiring in 5h -> active, 0 days left', chkSoon.ok === true && chkSoon.daysLeft === 0, chkSoon);
+expRowSoon[8] = Date.now() - 3600000;
+const chkPast = post({ action: 'check', key: kExpSoon.key, machineId: 'PC-1' });
+check('check expired 1h ago -> expired', chkPast.ok === false && chkPast.status === 'expired', chkPast);
+const listExp = post({ action: 'admin', op: 'list', passcode: 'newpass99' });
+const expClient = listExp.clients.find(c => c.key === kExpSoon.key);
+check('admin list shows just-expired licence as expired, 0 days left', expClient && expClient.status === 'expired' && expClient.daysLeft === 0, expClient);
+
 // ---------- v1.3.0: central sync ----------
 const SYNC_DB = {
   savedAt: 1796000000000,
@@ -285,6 +311,9 @@ const SYNC_DB = {
   warehouses: [], companies: [], stockTransfers: [], cheques: [], journals: [], loginHistory: [],
 };
 check('syncPush unknown key rejected', post({ action: 'syncPush', key: 'AMPOS-AAAA-BBBB-CCCC-DDDD', machineId: 'PC-1', baseSeq: null, savedAt: 1, db: SYNC_DB }).ok === false);
+// v1.3.1: sync auth rejects a bad checksum before the sheet lookup
+const badSync = post({ action: 'syncPush', key: badKey, machineId: 'PC-1', baseSeq: null, savedAt: 1, db: SYNC_DB });
+check('syncPush rejects bad checksum', badSync.ok === false && /checksum/i.test(badSync.error || ''), badSync);
 const kIssued = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Issued Shop', type: 'year' } });
 check('syncPush issued key rejected', post({ action: 'syncPush', key: kIssued.key, machineId: 'PC-1', baseSeq: null, savedAt: 1, db: SYNC_DB }).ok === false);
 const kRev = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Rev Shop', type: 'year' } });
@@ -415,6 +444,94 @@ cstore.length = 0;
 cstore.push(['chunk', 'data'], [2, chunkJson.slice(half)], [1, chunkJson.slice(0, half)]);
 const cPull = post({ action: 'syncPull', key: kChunk.key, machineId: 'PC-C1' });
 check('readShopDb_ sorts chunks by chunk number', cPull.ok === true && cPull.db && cPull.db.marker === 42 && cPull.db.settings.shopName === 'Chunk Shop', cPull);
+
+// ---------- v1.3.1: M-S8 atomic push + fallback, M-S11 pushId, M-S12 re-auth ----------
+const kS8 = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Atomic Shop', type: 'year' } });
+post({ action: 'activate', key: kS8.key, machineId: 'PC-S8' });
+const s8Push1 = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: null, savedAt: SYNC_DB.savedAt, db: SYNC_DB });
+check('M-S8 setup: first push ok seq 1', s8Push1.ok === true && s8Push1.seq === 1, s8Push1);
+const s8Reg = fakeSS._tabStore('SyncRegistry').find(r => r[0] === kS8.key);
+const s8SS = createdSS[s8Reg[1]];
+const S8_DB2 = JSON.parse(JSON.stringify(SYNC_DB));
+S8_DB2.savedAt = 1796000010000;
+S8_DB2.sales.push({ id: 'sale-9', no: 'INV-20261122-0009', ts: 1796000010000, items: [], total: 700, paid: 700, bal: 0 });
+const s8Push2 = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 1, savedAt: S8_DB2.savedAt, db: S8_DB2 });
+check('M-S8 setup: second push ok seq 2', s8Push2.ok === true && s8Push2.seq === 2, s8Push2);
+const S8_DB3 = JSON.parse(JSON.stringify(S8_DB2));
+S8_DB3.savedAt = 1796000020000;
+// M-S8: write throws mid-way (quota/row-limit/timeout) after clearing the staging slot
+const origWriteSlot = sandbox.writeShopDbSlot_;
+sandbox.writeShopDbSlot_ = function(ss, slot, db) {
+  const sh = sandbox.getShopSheet_(ss, sandbox.dbSheetName_(slot));
+  sandbox.clearSyncValues_(sh, 2);
+  throw new Error('quota boom');
+};
+const s8Fail = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 2, savedAt: S8_DB3.savedAt, db: S8_DB3 });
+check('M-S8: mid-write failure returns error', s8Fail.ok === false, s8Fail);
+const s8PullAfterFail = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
+check('M-S8: failed push leaves old data readable at old seq', s8PullAfterFail.ok === true && s8PullAfterFail.seq === 2 && JSON.stringify(s8PullAfterFail.db) === JSON.stringify(S8_DB2), s8PullAfterFail.seq);
+// M-S8: write "succeeds" but stores garbage -> verify must reject, old data stays
+sandbox.writeShopDbSlot_ = function(ss, slot, db) {
+  const sh = sandbox.getShopSheet_(ss, sandbox.dbSheetName_(slot));
+  sandbox.clearSyncValues_(sh, 2);
+  sh.getRange(1, 1, 1, 2).setValues([['chunk', 'data']]);
+  sh.getRange(2, 1, 1, 2).setValues([[1, '{garbage json']]);
+};
+const s8Garbage = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 2, savedAt: S8_DB3.savedAt, db: S8_DB3 });
+check('M-S8: unverifiable write is rejected', s8Garbage.ok === false, s8Garbage);
+const s8PullAfterGarbage = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
+check('M-S8: unverifiable write leaves old data readable', s8PullAfterGarbage.ok === true && s8PullAfterGarbage.seq === 2 && JSON.stringify(s8PullAfterGarbage.db) === JSON.stringify(S8_DB2));
+sandbox.writeShopDbSlot_ = origWriteSlot;
+// M-S8: a normal push after the failures recovers (writes the staging slot, commits)
+const s8Repair = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 2, savedAt: S8_DB3.savedAt, db: S8_DB3 });
+check('M-S8: push after failures succeeds seq 3', s8Repair.ok === true && s8Repair.seq === 3, s8Repair);
+const s8PullRepair = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
+check('M-S8: repaired push data reads back, no fallback flag', s8PullRepair.ok === true && s8PullRepair.seq === 3 && s8PullRepair.fallback !== true && JSON.stringify(s8PullRepair.db) === JSON.stringify(S8_DB3));
+// M-S8: active slot corrupt -> pull falls back to last good snapshot with warning
+const dbAStore = s8SS._tabStore('_db');
+dbAStore.length = 0;
+dbAStore.push(['chunk', 'data'], [1, '{corrupt']);
+const s8PullFallback = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
+check('M-S8: corrupt active slot falls back to last good snapshot', s8PullFallback.ok === true && s8PullFallback.fallback === true && s8PullFallback.seq === 3 && JSON.stringify(s8PullFallback.db) === JSON.stringify(S8_DB2), s8PullFallback);
+check('M-S8: fallback carries a warning', typeof s8PullFallback.warning === 'string' && s8PullFallback.warning.length > 0, s8PullFallback.warning);
+// M-S8: next push repairs the corrupt slot in place (target = corrupt active slot)
+const s8Repair2 = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 3, savedAt: S8_DB3.savedAt, db: S8_DB3 });
+check('M-S8: push repairs corrupt active slot seq 4', s8Repair2.ok === true && s8Repair2.seq === 4, s8Repair2);
+const s8PullRepair2 = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
+check('M-S8: repaired slot reads back clean', s8PullRepair2.ok === true && s8PullRepair2.seq === 4 && s8PullRepair2.fallback !== true && JSON.stringify(s8PullRepair2.db) === JSON.stringify(S8_DB3));
+// M-S11: same pushId twice -> second returns current seq without rewrite / seq inflation
+const S8_DB4 = JSON.parse(JSON.stringify(S8_DB3));
+S8_DB4.savedAt = 1796000040000;
+const s11Push1 = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 4, savedAt: S8_DB4.savedAt, db: S8_DB4, pushId: 'push-001' });
+check('M-S11: first push with pushId ok seq 5', s11Push1.ok === true && s11Push1.seq === 5, s11Push1);
+const s11Retry = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 4, savedAt: S8_DB4.savedAt, db: S8_DB4, pushId: 'push-001' });
+check('M-S11: same pushId returns current seq without rewrite', s11Retry.ok === true && s11Retry.seq === 5 && s11Retry.duplicate === true, s11Retry);
+const s11Pull = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
+check('M-S11: no seq inflation after duplicate push', s11Pull.seq === 5 && JSON.stringify(s11Pull.db) === JSON.stringify(S8_DB4));
+const S8_DB5 = JSON.parse(JSON.stringify(S8_DB4));
+S8_DB5.savedAt = 1796000050000;
+const s11Push2 = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 5, savedAt: S8_DB5.savedAt, db: S8_DB5, pushId: 'push-002' });
+check('M-S11: new pushId proceeds normally seq 6', s11Push2.ok === true && s11Push2.seq === 6, s11Push2);
+const S8_DB6 = JSON.parse(JSON.stringify(S8_DB5));
+S8_DB6.savedAt = 1796000060000;
+const s11NoId = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 6, savedAt: S8_DB6.savedAt, db: S8_DB6 });
+check('M-S11: push without pushId works as before seq 7', s11NoId.ok === true && s11NoId.seq === 7, s11NoId);
+// M-S12: key revoked between outer auth and the locked write is rejected, nothing written
+const origAuth = sandbox.syncAuth_;
+let authCalls = 0;
+sandbox.syncAuth_ = function(req) {
+  authCalls++;
+  if (authCalls === 2) return { ok: false, status: 'revoked', error: 'License revoke ho gayi hai — sync band hai.' };
+  return origAuth(req);
+};
+const S8_DB7 = JSON.parse(JSON.stringify(S8_DB6));
+S8_DB7.savedAt = 1796000070000;
+const s12Push = post({ action: 'syncPush', key: kS8.key, machineId: 'PC-S8', baseSeq: 7, savedAt: S8_DB7.savedAt, db: S8_DB7 });
+check('M-S12: revoke between auth and write is rejected', s12Push.ok === false && s12Push.status === 'revoked', s12Push);
+check('M-S12: auth ran twice (outer + inside lock)', authCalls === 2, authCalls);
+sandbox.syncAuth_ = origAuth;
+const s12Pull = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
+check('M-S12: rejected push wrote nothing', s12Pull.seq === 7 && JSON.stringify(s12Pull.db) === JSON.stringify(S8_DB6));
 // adminDelete removes the registry row but keeps the shop spreadsheet (backup)
 const k3RegBefore = fakeSS._tabStore('SyncRegistry').find(r => r[0] === k3.key);
 const k3SsId = k3RegBefore && k3RegBefore[1];
@@ -524,12 +641,42 @@ check('panel detail shows sync rows', sm[1].includes('Last Sync'));
 
 // ---------- v1.3.0 audit fixes: panel ----------
 check('panel has recheckList helper', sm[1].includes('function recheckList'));
-check('panel re-checks state after issue/extend error', (sm[1].match(/recheckList\(/g) || []).length === 3); // def + issueKey + extendKey
+check('panel re-checks state after issue/extend/convert error', (sm[1].match(/recheckList\(/g) || []).length === 4); // def + issueKey + extendKey + convertKey
 check('panel issueKey keeps new-key UI in showNewKey', sm[1].includes('function showNewKey'));
 check('panel CSV downloads emit UTF-8 BOM', (sm[1].match(/String\.fromCharCode\(0xFEFF\)/g) || []).length === 2);
 check('panel doLogin surfaces server error (lockout msg)', sm[1].includes("r.error || 'Ghalat passcode.'"));
 check('panel revenueBuckets includes expired clients', sm[1].includes("c.status !== 'expired'"));
 check('panel actText knows device-bound', sm[1].includes("'device-bound'"));
+
+// ---------- v1.3.1: convert year key to lifetime (same key, no re-activation) ----------
+// Deliberate: an 'issued' (not yet activated) year key MAY convert — activation
+// later uses the new type (lifetime => expiresAt null). Extend refuses 'issued'
+// because it needs an existing expiry to extend from; convert has no such need.
+const kc = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Convert Shop', type: 'year' } });
+check('convert setup: year key issued', kc.ok === true, kc);
+const actKc = post({ action: 'activate', key: kc.key, machineId: 'PC-1' });
+check('convert setup: year key activated', actKc.ok === true && actKc.type === 'year' && actKc.expiresAt > Date.now(), actKc);
+const conv = post({ action: 'admin', op: 'convertLifetime', passcode: 'newpass99', key: kc.key });
+check('convertLifetime ok', conv.ok === true && conv.type === 'lifetime' && conv.expiresAt === null, conv);
+const listConv = post({ action: 'admin', op: 'list', passcode: 'newpass99' });
+const convRow = (listConv.clients || []).filter(function(c){ return c.key === kc.key; })[0];
+check('convertLifetime: list shows lifetime, no expiry', !!convRow && convRow.type === 'lifetime' && (convRow.expiresAt === null || convRow.expiresAt === '' || convRow.expiresAt === undefined), convRow);
+const chkConv = post({ action: 'check', key: kc.key, machineId: 'PC-1' });
+check('convertLifetime: check returns lifetime, no expiry', chkConv.ok === true && chkConv.type === 'lifetime' && chkConv.expiresAt === null && chkConv.daysLeft === null, chkConv);
+check('convertLifetime: already lifetime refused', post({ action: 'admin', op: 'convertLifetime', passcode: 'newpass99', key: kc.key }).ok === false);
+check('convertLifetime: wrong passcode refused', post({ action: 'admin', op: 'convertLifetime', passcode: 'nope', key: kc.key }).ok === false);
+check('convertLifetime: unknown key refused', post({ action: 'admin', op: 'convertLifetime', passcode: 'newpass99', key: 'AMPOS-XXXX-XXXX-XXXX-XXXX' }).ok === false);
+const ki = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Issued Shop', type: 'year' } });
+check('convertLifetime: issued (not yet activated) key converts ok', ki.ok === true && post({ action: 'admin', op: 'convertLifetime', passcode: 'newpass99', key: ki.key }).ok === true, ki);
+const kr = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Revoke Shop', type: 'year' } });
+check('convert setup: revoke-target issued', kr.ok === true, kr);
+check('convert setup: revoke-target revoked', post({ action: 'admin', op: 'revoke', passcode: 'newpass99', key: kr.key }).ok === true);
+check('convertLifetime: revoked refused', post({ action: 'admin', op: 'convertLifetime', passcode: 'newpass99', key: kr.key }).ok === false);
+const actConv = post({ action: 'admin', op: 'activity', passcode: 'newpass99' });
+check('convertLifetime: activity logged', actConv.ok === true && actConv.activity.some(function(a){ return a.action === 'converted' && a.key === kc.key; }), actConv.activity && actConv.activity.slice(0, 5));
+check('panel has convert button', html.includes('data-act="convertKey"'));
+check('panel script has convertKey', sm[1].includes('function convertKey'));
+check('panel convert dispatches via onPanelClick', sm[1].includes("act === 'convertKey'"));
 
 // ---------- panel init() DOM smoke test ----------
 // Fake DOM + fetch stub: init() must show the passcode-setup form when

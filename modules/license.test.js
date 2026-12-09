@@ -110,6 +110,24 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 8 * DAY });
     ok('grace: 8 days offline locks billing', L.getStatus().graceLocked === true && L.canBill() === false);
 
+    // v1.3.1: daysLeft exact (floor) + expiry at the real time, not a day late
+    setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now + 5 * 3600000, status: 'active', lastCheck: now });
+    ok('expiring in 5h -> active, 0 days left', L.getStatus().state === 'active' && L.getStatus().daysLeft === 0);
+    setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now + 23 * 3600000, status: 'active', lastCheck: now });
+    ok('expiring in 23h -> active, 0 days left', L.getStatus().state === 'active' && L.getStatus().daysLeft === 0);
+    setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now + 25 * 3600000, status: 'active', lastCheck: now });
+    ok('expiring in 25h -> 1 day left', L.getStatus().state === 'active' && L.getStatus().daysLeft === 1);
+    setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now - 3600000, status: 'active', lastCheck: now });
+    ok('expired 1h ago -> expired (not active)', L.getStatus().state === 'expired' && !L.isActive() && !L.canBill());
+
+    // v1.3.1: grace-lock fail closed — no lastCheck AND no activatedAt
+    setLic({ key: LIC, type: 'lifetime', activatedAt: null, expiresAt: null, status: 'active', lastCheck: null });
+    ok('no lastCheck/activatedAt -> grace locked, cannot bill', L.graceDaysLeft() === 0 && L.getStatus().graceLocked === true && L.canBill() === false);
+    setLic({ key: LIC, type: 'year', activatedAt: null, expiresAt: now + 100 * DAY, status: 'active', lastCheck: null });
+    ok('year licence without timestamps -> grace locked too', L.getStatus().graceLocked === true && L.canBill() === false);
+    setLic({ key: LIC, type: 'lifetime', activatedAt: now - 2 * DAY, expiresAt: null, status: 'active', lastCheck: null });
+    ok('activatedAt alone still counts for grace', L.graceDaysLeft() === 5 && L.canBill() === true);
+
     // billing-lock gate on saveSale (end to end)
     setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
     const salesBefore = DBget().sales.length;
@@ -137,6 +155,17 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('recheck throttled within 24h', rcThrottle.ok === false && rcThrottle.reason === 'not-due');
     const rcOffline = await L.recheck(true);
     ok('recheck offline -> offline (grace keeps billing)', rcOffline.ok === false && rcOffline.reason === 'offline' && L.canBill() === true);
+
+    // v1.3.1: recheck throttle is 6h, not 24h — a revoked licence is caught sooner
+    const _fetchBak = window.fetch;
+    window.fetch = () => Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true, status: 'active', type: 'lifetime', expiresAt: null, daysLeft: null }) });
+    setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now - 7 * 3600000 });
+    const rc7h = await L.recheck(false);
+    ok('recheck proceeds when last check 7h old', rc7h.ok === true && rc7h.status === 'active');
+    setLic({ key: LIC, type: 'lifetime', activatedAt: now, expiresAt: null, status: 'active', lastCheck: now - 3600000 });
+    const rc1h = await L.recheck(false);
+    ok('recheck still throttled when last check 1h old', rc1h.ok === false && rc1h.reason === 'not-due');
+    window.fetch = _fetchBak;
 
     // recheck against a stubbed server: active, then revoked
     const realFetch = window.fetch;

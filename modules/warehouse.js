@@ -20,11 +20,19 @@
    - Product stock is STILL the sum of all batches (syncStockFromBatches
      untouched); warehouse is a per-batch attribute (batch.warehouseId).
    - FEFO consumes earliest-expiring sellable batch first, across ALL
-     warehouses (a small shop fetches godown stock to the counter); ties
-     break Shop-first, then oldest date.
+     warehouses (a small shop fetches godown stock to the counter); UNDATED
+     batches come before dated ones, oldest batch date first (v1.3.1 — undated
+     = old/unknown stock, clear it first; selling a cheap new dated batch
+     while old expensive undated stock sits overstated profit on KAALI,
+     INV-20261202-0002). Dated batches keep expiry protection among
+     themselves; ties break Shop-first, then oldest date.
    - Expired batches are never sellable: FEFO skips them, availStock
      excludes them (surgical edit), the batch selector disables them, and
      saveSale refuses them (surgical edit).
+   - Stock in a DEACTIVATED warehouse is FROZEN (v1.3.1, M-S18): it is not
+     sellable and FEFO never consumes it, so counter totals reconcile with
+     the warehouse matrix (which only shows active warehouses). Reactivate
+     the warehouse to unfreeze its stock.
    - Transfers split a batch: the source batch shrinks, a NEW batch with the
      same cost/expiry/batchNo is created in the destination warehouse.
    - Warehouse "Shop" (wh-shop) can never be deactivated or deleted — it is
@@ -45,6 +53,9 @@ var wh_WAREHOUSE_TYPES = ["shop", "warehouse", "godown"];
 var wh_tab = "warehouses";   // warehouses | transfers | priority | minstock | companies | reports
 var wh_wq = "";              // warehouse matrix search
 var wh_q = "";               // companies-tab product search
+var wh_priQ = "";            // priority-stock search
+var wh_minQ = "";            // minimum-stock query search
+var wh_regQ = "";            // company-wise register search
 var wh_minQty = 20;          // manual minimum-stock query threshold
 var wh_compSel = "";         // companies-tab filter: company id ("" = all)
 var wh_compType = "all";     // companies-tab filter: company type
@@ -98,6 +109,16 @@ function wh_ensureCollections(){
 function wh_warehouses(){ wh_ensureCollections(); return DB.warehouses; }
 function wh_warehouseById(id){ return (DB.warehouses||[]).find(function(w){ return w.id===id; }) || null; }
 function wh_warehouseName(id){ var w=wh_warehouseById(id); return w ? w.name : "—"; }
+/* M-S18 "stock frozen" rule (v1.3.1): stock sitting in a DEACTIVATED
+   warehouse is frozen — not sellable (wh_sellableQty) and never consumed
+   by FEFO, so counter totals reconcile with the warehouse matrix (which
+   only shows active warehouses). Reactivate the warehouse to unfreeze.
+   A batch whose warehouse record is missing is treated as active — never
+   freeze stock we cannot attribute to a deactivation. */
+function wh_warehouseActive(wid){
+  var w = wh_warehouseById(wid);
+  return !w || w.active !== false;
+}
 function wh_activeWarehouses(){ return wh_warehouses().filter(function(w){ return w.active!==false; }); }
 function wh_warehouseOptionsHTML(cur, excludeId){
   return wh_activeWarehouses().filter(function(w){ return w.id!==excludeId; }).map(function(w){
@@ -118,7 +139,7 @@ function wh_stockInWarehouse(p, wid){
 }
 function wh_sellableQty(p){
   var q=0;
-  (p.batches||[]).forEach(function(b){ if(!wh_isExpired(b)) q+=(Number(b.qty)||0); });
+  (p.batches||[]).forEach(function(b){ if(!wh_isExpired(b) && wh_warehouseActive(wh_batchWarehouse(b))) q+=(Number(b.qty)||0); });
   return Math.round(q*100)/100;
 }
 function wh_expiredQty(p){
@@ -134,10 +155,25 @@ function wh_warehouseStats(wid){
   });
   return {products:prods, qty:Math.round(qty*100)/100, value:Math.round(val)};
 }
+/* M-S18: a warehouse whose stock is still on hand cannot be deleted merely
+   because its transfers are old history — but a warehouse whose stock has
+   all moved out (and been sold/consumed) CAN. So a transfer only blocks
+   deletion of its DESTINATION warehouse, and only while the destination
+   batch it created still exists with qty > 0. Transfers out of a warehouse
+   never block it (any stock left behind is already counted in `batches`).
+   Legacy transfer records (no destBatchId, pre-v1.3.1) still count
+   conservatively for their destination warehouse. */
+function wh_transferStillHoldsStock(t){
+  if(!t) return false;
+  if(!t.destBatchId) return true; // legacy record: conservative — still counts
+  var p = prodById(t.productId); if(!p) return false;
+  var b = (p.batches||[]).find(function(x){ return x.id===t.destBatchId; });
+  return !!(b && (Number(b.qty)||0) > 1e-9);
+}
 function wh_warehouseInUse(wid){
   var batches=0, transfers=0;
   DB.products.forEach(function(p){ (p.batches||[]).forEach(function(b){ if(wh_batchWarehouse(b)===wid && (Number(b.qty)||0)>1e-9) batches++; }); });
-  (DB.stockTransfers||[]).forEach(function(t){ if(t.fromWarehouseId===wid || t.toWarehouseId===wid) transfers++; });
+  (DB.stockTransfers||[]).forEach(function(t){ if(t.toWarehouseId===wid && wh_transferStillHoldsStock(t)) transfers++; });
   return {batches:batches, transfers:transfers};
 }
 function wh_expiredStockList(){
@@ -152,18 +188,28 @@ function wh_nearExpiryCount(){
 }
 
 /* ---------------- FEFO engine ----------------
-   Replaces FIFO: earliest-expiring sellable batch first. Batches with no
-   expiry come last. Ties: Shop warehouse first, then oldest date, then id.
+   Order (v1.3.1 — KAALI case, INV-20261202-0002): UNDATED batches first,
+   oldest batch date first, THEN dated batches by earliest expiry.
+   Undated = old/unknown stock: clear it before newer dated stock, or the
+   counter sells a cheap new batch while old expensive stock sits and the
+   recorded cost (hence profit) is wrong. Dated batches keep expiry
+   protection among themselves. Ties: Shop warehouse first, then oldest
+   date, then id.
    Same signature + same return shape as consumeFIFO ({bid, qty, cost, date})
    so the surgical edit is a one-line delegation. opts.includeExpired=true
-   is ONLY for write-offs (stock adjustment down) — never for sales. */
+   is ONLY for write-offs (stock adjustment down) — never for sales.
+   Stock in a DEACTIVATED warehouse is frozen (M-S18) and never consumed
+   here, write-off path included — reactivate the warehouse first. */
 function wh_fefoSort(a, b){
   var ae=a.expiry||"", be=b.expiry||"";
-  if(ae && be && ae!==be) return ae<be ? -1 : 1;
-  if(ae && !be) return -1;   // dated batches before undated
-  if(!ae && be) return 1;
+  if(!ae && be) return -1;   // undated before dated (old/unknown stock first)
+  if(ae && !be) return 1;
+  if(!ae && !be){
+    var ad0=a.date||"", bd0=b.date||"";
+    if(ad0!==bd0) return ad0<bd0 ? -1 : 1; // both undated: oldest batch date first
+  } else if(ae!==be) return ae<be ? -1 : 1; // both dated: earliest expiry first
   var aw=wh_batchWarehouse(a)===wh_SHOP_ID?0:1, bw=wh_batchWarehouse(b)===wh_SHOP_ID?0:1;
-  if(aw!==bw) return aw-bw;  // same expiry: Shop counter first
+  if(aw!==bw) return aw-bw;  // same expiry (or both undated): Shop counter first
   var ad=a.date||"", bd=b.date||"";
   if(ad!==bd) return ad<bd ? -1 : 1;
   return (a.id||"")<(b.id||"") ? -1 : 1;
@@ -175,7 +221,7 @@ function wh_consumeFEFO(p, qty, preferBid, opts){
   var rem = Math.round(Number(qty)*100)/100;
   var used = [];
   var eligible = (p.batches||[]).filter(function(b){
-    return (Number(b.qty)||0) > 1e-9 && (includeExpired || !wh_isExpired(b));
+    return (Number(b.qty)||0) > 1e-9 && (includeExpired || !wh_isExpired(b)) && wh_warehouseActive(wh_batchWarehouse(b));
   });
   eligible.sort(wh_fefoSort);
   var takeFrom=function(b){
@@ -223,9 +269,54 @@ function wh_validateSaleBatches(items){
    destination. Total product stock does not change. Never over-transfers:
    qty must be > 0 and <= source batch qty. Pure logic — the Transfers tab
    calls it via wh_doTransfer(). */
+/* M-M6 (v1.3.1): when stock moves between batches, the originating
+   purchase item's batchIds linkage must move with it, or purchase
+   return/delete stays blocked at the source qty. Moves up to `qty` of the
+   linkage from fromBid to toBid (across every purchase item that references
+   the batch — normally one). Zero-qty entries are dropped; the purchase
+   ts is bumped so the change syncs. No-op when no purchase references
+   the batch (e.g. opening-balance batches). */
+function wh_movePurchaseBatchRef(productId, fromBid, toBid, qty){
+  if(!fromBid || !toBid || fromBid===toBid) return false;
+  var rem = Math.round(Number(qty)*100)/100;
+  if(!(rem>0)) return false;
+  var moved = false;
+  var purs = DB.purchases||[];
+  for(var i=0;i<purs.length && rem>1e-9;i++){
+    var o=purs[i];
+    var items=o.items||[];
+    for(var j=0;j<items.length && rem>1e-9;j++){
+      var it=items[j];
+      var ids=it.batchIds||[];
+      var src=null;
+      for(var k=0;k<ids.length;k++){ if(ids[k].bid===fromBid){ src=ids[k]; break; } }
+      if(!src) continue;
+      var take=Math.min(Number(src.qty)||0, rem);
+      if(take<=1e-9) continue;
+      src.qty=Math.round((Number(src.qty)-take)*100)/100;
+      var dst=null;
+      for(var m=0;m<ids.length;m++){ if(ids[m].bid===toBid){ dst=ids[m]; break; } }
+      if(dst) dst.qty=Math.round((Number(dst.qty)+take)*100)/100;
+      else ids.push({bid:toBid, qty:take});
+      it.batchIds=ids.filter(function(x){ return (Number(x.qty)||0)>1e-9; });
+      o.ts=Date.now();
+      rem=Math.round((rem-take)*100)/100;
+      moved=true;
+    }
+  }
+  return moved;
+}
 function wh_transferStock(productId, batchId, fromWid, toWid, qty, note){
+  /* M-G9 (v1.3.1): defence in depth — this helper is called by the gated
+     wh_doTransfer, but it is itself a global that moves stock, writes a
+     transfer record and saveDB()s, so it carries its own billing + admin
+     gates. A console call without an active licence or admin role is
+     refused before any mutation. */
+  if(typeof License!=="undefined" && !License.requireBilling()) return {ok:false, msg:"License active nahi hai — billing band hai."};
+  if(typeof isAdmin==="function" && !isAdmin()) return {ok:false, msg:"Sirf Admin stock transfer kar sakta hai."};
   var p=prodById(productId);
   if(!p) return {ok:false, msg:"Product nahi mila."};
+  if(typeof usr_lockCheck==="function" && !usr_lockCheck(p, "product")) return {ok:false, msg:"Product lock hai."};
   var b=(p.batches||[]).find(function(x){ return x.id===batchId; });
   if(!b) return {ok:false, msg:"Batch nahi mila."};
   if(wh_batchWarehouse(b)!==fromWid) return {ok:false, msg:"Ye batch is warehouse mein nahi hai."};
@@ -247,15 +338,74 @@ function wh_transferStock(productId, batchId, fromWid, toWid, qty, note){
   p.batches=p.batches.filter(function(x){ return (Number(x.qty)||0)>1e-9; });
   p.batches.sort(function(x,y){ return (x.date||"")<(y.date||"")?-1:((x.date||"")>(y.date||"")?1:0); });
   syncStockFromBatches(p); // bumps p.ts, recomputes stock + weighted cost
+  wh_movePurchaseBatchRef(p.id, b.id, nb.id, qty); // M-M6: purchase batchIds move with the stock
   wh_ensureCollections();
   var tr={id:uid("trf"), date:todayStr(), ts:Date.now(), productId:p.id, productName:p.name,
-    batchId:b.id, batchNo:b.batchNo||"", fromWarehouseId:fromWid, toWarehouseId:toWid,
+    batchId:b.id, batchNo:b.batchNo||"", destBatchId:nb.id, fromWarehouseId:fromWid, toWarehouseId:toWid,
     qty:qty, unit:p.unit||"", cost:Number(b.cost)||0, note:(note||"").trim(),
     by:(session&&session.name)?(session.name+" ("+session.role+")"):(session&&session.role)||""};
   DB.stockTransfers.unshift(tr);
   log("Stock transfer", p.name+" "+fmtNum(qty)+" "+wh_warehouseName(fromWid)+" → "+wh_warehouseName(toWid));
   saveDB();
   return {ok:true, msg:"", transfer:tr};
+}
+/* Reverse a transfer: moves the qty back from the destination batch to the
+   source warehouse, and logs a linked reversal record (the original is
+   marked reversedBy so it can never be reversed twice). The Transfers tab
+   wires this to a per-row "Reverse" button — see wh_vTabTransfers note.
+   Returns {ok, msg, transfer?} like wh_transferStock. Legacy transfers
+   (no destBatchId, pre-v1.3.1) cannot be reversed — the destination batch
+   is unknown. */
+/* Transfers tab "Reverse" button — success par toast + render, failure par r.msg. */
+function wh_reverseTransferUI(transferId){
+  var r=wh_reverseTransfer(transferId);
+  if(r && r.ok){ toast("Transfer reverse ho gaya.", "ok"); render(); }
+  else toast((r && r.msg) || "Reverse nahi ho saka.", "err");
+}
+function wh_reverseTransfer(transferId){
+  if(typeof License!=="undefined" && !License.requireBilling()) return {ok:false, msg:"License active nahi hai — billing band hai."};
+  if(typeof isAdmin==="function" && !isAdmin()) return {ok:false, msg:"Sirf Admin transfer reverse kar sakta hai."};
+  var t=(DB.stockTransfers||[]).find(function(x){ return x.id===transferId; });
+  if(!t) return {ok:false, msg:"Transfer nahi mila."};
+  if(t.reversedBy) return {ok:false, msg:"Ye transfer pehle hi reverse ho chuka hai."};
+  if(!t.destBatchId) return {ok:false, msg:"Ye purana transfer hai (destination batch record nahi) — reverse nahi ho sakta."};
+  var p=prodById(t.productId);
+  if(!p) return {ok:false, msg:"Product nahi mila."};
+  if(typeof usr_lockCheck==="function" && !usr_lockCheck(p, "product")) return {ok:false, msg:"Product lock hai."};
+  var qty=Math.round(Number(t.qty)*100)/100;
+  var dest=(p.batches||[]).find(function(x){ return x.id===t.destBatchId; });
+  if(!dest || (Number(dest.qty)||0)+1e-9 < qty)
+    return {ok:false, msg:"Destination batch mein itna stock nahi raha ("+fmtNum(dest?dest.qty:0)+" "+(p.unit||"")+" hai) — reverse nahi ho sakta."};
+  dest.qty=Math.round(((Number(dest.qty)||0)-qty)*100)/100;
+  var src=(p.batches||[]).find(function(x){ return x.id===t.batchId; });
+  if(src){
+    src.qty=Math.round(((Number(src.qty)||0)+qty)*100)/100;
+  } else {
+    // Source batch was emptied by the transfer itself and removed — recreate
+    // it with the original cost/expiry/batchNo in the source warehouse.
+    src={id:uid("bt"), qty:qty, origQty:qty, cost:Number(t.cost)||0, date:t.date||todayStr(),
+      ref:"transfer reversal", expiry:"", batchNo:t.batchNo||"", mfg:"",
+      warehouseId:t.fromWarehouseId};
+    // Expiry/batchNo/mfg come from the destination batch (same stock).
+    src.expiry=dest.expiry||""; src.mfg=dest.mfg||"";
+    p.batches.push(src);
+  }
+  p.batches=p.batches.filter(function(x){ return (Number(x.qty)||0)>1e-9; });
+  p.batches.sort(function(x,y){ return (x.date||"")<(y.date||"")?-1:((x.date||"")>(y.date||"")?1:0); });
+  syncStockFromBatches(p);
+  wh_movePurchaseBatchRef(p.id, dest.id, src.id, qty); // M-M6: linkage moves back too
+  var rev={id:uid("trf"), date:todayStr(), ts:Date.now(), productId:p.id, productName:p.name,
+    batchId:dest.id, batchNo:t.batchNo||"", destBatchId:src.id,
+    fromWarehouseId:t.toWarehouseId, toWarehouseId:t.fromWarehouseId,
+    qty:qty, unit:p.unit||"", cost:Number(t.cost)||0,
+    note:"Reversal of transfer " + t.id + (t.note ? " — " + t.note : ""),
+    by:(session&&session.name)?(session.name+" ("+session.role+")"):(session&&session.role)||"",
+    reverses:t.id};
+  t.reversedBy=rev.id; t.reversedAt=Date.now();
+  DB.stockTransfers.unshift(rev);
+  log("Stock transfer reversed", p.name+" "+fmtNum(qty)+" "+wh_warehouseName(t.toWarehouseId)+" → "+wh_warehouseName(t.fromWarehouseId));
+  saveDB();
+  return {ok:true, msg:"", transfer:rev};
 }
 function wh_doTransfer(){
   if(typeof License!=="undefined" && !License.requireBilling()) return;
@@ -287,6 +437,7 @@ function wh_openWarehouse(id){
   '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-green" onclick="wh_saveWarehouse(\''+(id||"")+'\')">Save Warehouse</button>');
 }
 function wh_saveWarehouse(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin warehouse add/edit kar sakta hai.", "err"); return; }
   var name=document.getElementById("wh-w-name").value.trim();
   if(!name){ toast("Warehouse name zaroori hai.", "err"); return; }
@@ -309,6 +460,7 @@ function wh_saveWarehouse(id){
   saveDB(); closeModal(); render(); toast("Warehouse saved.", "ok");
 }
 function wh_toggleWarehouse(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin.", "err"); return; }
   var w=wh_warehouseById(id); if(!w) return;
   if(id===wh_SHOP_ID && w.active!==false){ toast("Shop warehouse deactivate nahi ho sakta.", "err"); return; }
@@ -318,6 +470,7 @@ function wh_toggleWarehouse(id){
   saveDB(); render(); toast(w.active?"Warehouse activate ho gaya.":"Warehouse deactivate ho gaya.", "ok");
 }
 function wh_deleteWarehouse(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin.", "err"); return; }
   var w=wh_warehouseById(id); if(!w) return;
   if(id===wh_SHOP_ID || id===wh_GODOWN_ID){ toast("Default warehouse delete nahi ho sakta — deactivate kar sakte hain.", "err"); return; }
@@ -393,6 +546,7 @@ function wh_openCompany(id){
   '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-green" onclick="wh_saveCompany(\''+(id||"")+'\')">Save Company</button>');
 }
 function wh_saveCompany(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin company add/edit kar sakta hai.", "err"); return; }
   var name=document.getElementById("wh-c-name").value.trim();
   if(!name){ toast("Company name zaroori hai.", "err"); return; }
@@ -414,6 +568,7 @@ function wh_saveCompany(id){
   saveDB(); closeModal(); render(); toast("Company saved.", "ok");
 }
 function wh_deleteCompany(id){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin.", "err"); return; }
   var c=wh_companyById(id); if(!c) return;
   var linked=DB.products.filter(function(p){ return p.companyId===id; }).length;
@@ -427,6 +582,7 @@ function wh_deleteCompany(id){
 /* Link products whose manufacturer text matches a company name (only fills
    empty companyId — never overwrites a manual link). */
 function wh_autoLinkCompanies(){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin.", "err"); return; }
   var byName={};
   wh_companies().forEach(function(c){ byName[normName(c.name)]=c; });
@@ -490,7 +646,7 @@ function wh_companyExpiry(){
 function wh_minStockList(x){
   x=Number(x);
   if(isNaN(x)) x=0;
-  return DB.products.filter(function(p){ return (Number(p.stock)||0)<x; })
+  return DB.products.filter(function(p){ return p.active!==false && (Number(p.stock)||0)<=x; })
     .sort(function(a,b){ return (Number(a.stock)||0)-(Number(b.stock)||0); });
 }
 
@@ -570,7 +726,7 @@ function wh_vTabWarehouses(){
       : "";
     return '<div style="border:1px solid var(--line);border-radius:10px;padding:12px 14px">'
       +'<div class="row"><div><b style="font-size:15px">'+esc(w.name)+'</b> <span class="badge b-blue">'+esc(w.type)+'</span> '+(w.active===false?'<span class="badge b-gray">Inactive</span>':'<span class="badge b-green">Active</span>')+'</div>'
-      +'<div style="display:flex;gap:6px">'+btns+'</div></div>'
+      +'<div style="display:flex;gap:6px;flex-wrap:wrap">'+btns+'</div></div>'
       +(w.address?'<div class="small muted">'+esc(w.address)+'</div>':"")
       +'<div class="small mt">'+st.products+' products • '+fmtNum(st.qty)+' units • Value: <b>'+maskAmt(fmt(st.value))+'</b></div>'
       +((isDef||u.batches>0||u.transfers>0) ? '<div class="small muted">'+(isDef?"Default warehouse — delete nahi ho sakta. ":"")+(u.batches>0?u.batches+" batches yahan hain. ":"")+'</div>' : "")
@@ -600,9 +756,10 @@ function wh_vTabWarehouses(){
     +'<h3 class="mt">Warehouse Settings</h3>'
     +'<div class="grid2"><div><label>Expiry warning — kitne din pehle batayein</label><input id="wh-set-warn" type="number" min="1" max="365" value="'+wh_expiryWarnDays()+'"></div>'
     +'<div style="display:flex;align-items:flex-end">'+(isAdmin()?'<button class="btn btn-green" onclick="wh_saveWhSettings()">Save Settings</button>':"")+'</div></div>'
-    +'<p class="small muted mt">FEFO selling: sale hamesha pehle expire hone wali batch se hoti hai. Expired batch se sale BLOCK hai — wo yahan dikhegi lekin counter par nahi bikegi.</p>';
+    +'<p class="small muted mt">FEFO selling: bina-expiry wali purani batch pehle bikti hai, phir sab se pehle expire hone wali batch. Expired batch se sale BLOCK hai — wo yahan dikhegi lekin counter par nahi bikegi. Deactivated warehouse ka stock freeze hota hai (na bikega, na sellable mein gina jayega).</p>';
 }
 function wh_saveWhSettings(){
+  if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin.", "err"); return; }
   var d=Math.round(Number(document.getElementById("wh-set-warn").value)||0);
   if(d<1 || d>365){ toast("Warning din 1 se 365 ke darmiyan likhein.", "err"); return; }
@@ -628,7 +785,8 @@ function wh_vTabTransfers(){
     }).join("");
   }
   var logRows=(DB.stockTransfers||[]).slice(0,50).map(function(t){
-    return '<tr><td>'+fmtDate(t.date)+'</td><td>'+esc(t.productName)+(t.batchNo?' <span class="small">('+esc(t.batchNo)+')</span>':"")+'</td><td>'+esc(wh_warehouseName(t.fromWarehouseId))+' → <b>'+esc(wh_warehouseName(t.toWarehouseId))+'</b></td><td class="num">'+fmtNum(t.qty)+' '+esc(t.unit||"")+'</td><td>'+esc(t.by||"—")+'</td><td>'+esc(t.note||"")+'</td></tr>';
+    var revCell=isAdmin()?(t.reversedBy?'<span class="small muted">Reversed</span>':(t.destBatchId?'<button class="btn btn-ghost btn-sm" onclick="wh_reverseTransferUI(\''+t.id+'\')">Reverse</button>':'<span class="small muted">—</span>')):'';
+    return '<tr><td>'+fmtDate(t.date)+'</td><td>'+esc(t.productName)+(t.batchNo?' <span class="small">('+esc(t.batchNo)+')</span>':"")+'</td><td>'+esc(wh_warehouseName(t.fromWarehouseId))+' → <b>'+esc(wh_warehouseName(t.toWarehouseId))+'</b></td><td class="num">'+fmtNum(t.qty)+' '+esc(t.unit||"")+'</td><td>'+esc(t.by||"—")+'</td><td>'+esc(t.note||"")+'</td><td>'+revCell+'</td></tr>';
   }).join("");
   return '<h3>Stock Transfer</h3>'
     +'<p class="small muted mb">Ek batch ka maal ek warehouse se doosre mein bhejein. Total stock nahi badlega — sirf jagah badlegi.</p>'
@@ -643,17 +801,20 @@ function wh_vTabTransfers(){
     +(b&&wh_isExpired(b)?'<p class="small mt" style="color:var(--red)"><b>Warning:</b> ye batch EXPIRED hai — transfer ho jayega (quarantine/return ke liye), lekin is se sale phir bhi BLOCK rahegi.</p>':"")
     +'<div class="mt">'+(isAdmin()?'<button class="btn btn-green" onclick="wh_doTransfer()">Transfer Stock</button>':'<span class="small muted">Sirf Admin transfer kar sakta hai.</span>')+'</div>'
     +'<h3 class="mt">Transfer Log</h3>'
-    +(logRows?'<table class="tbl"><tr><th>Date</th><th>Product</th><th>From → To</th><th class="num">Qty</th><th>By</th><th>Note</th></tr>'+logRows+'</table>'
+    +(logRows?'<table class="tbl"><tr><th>Date</th><th>Product</th><th>From → To</th><th class="num">Qty</th><th>By</th><th>Note</th><th></th></tr>'+logRows+'</table>'
       :'<div class="empty">Abhi koi transfer nahi hua.</div>');
 }
 
 /* ---------------- tab: priority stock ---------------- */
+function wh_priSearch(el){ var pos=el.selectionStart; wh_priQ=el.value; render(); keepSearchFocus("wh-pri-search", pos); }
 function wh_vTabPriority(){
   var rep=wh_priorityReport();
   var total=DB.products.length;
+  var q=(wh_priQ||"").toLowerCase();
+  var match=function(p){ return !q || ((p.name||"")+" "+(p.sku||"")+" "+wh_companyNameForProduct(p)).toLowerCase().indexOf(q)>=0; };
   var sec=function(pr, title, desc){
-    var list=rep[pr];
-    if(!list.length) return '<h3 class="mt">'+title+' (0)</h3><p class="small muted">'+desc+' — koi product nahi.</p>';
+    var list=rep[pr].filter(match);
+    if(!list.length) return '<h3 class="mt">'+title+' (0)</h3><p class="small muted">'+desc+(q?" — is search mein koi product nahi.":" — koi product nahi.")+'</p>';
     var rows=list.map(function(p){
       var low=(Number(p.stock)||0)<=(Number(p.alertQty)||0);
       return '<tr'+(low?' class="low"':"")+'>'
@@ -668,7 +829,7 @@ function wh_vTabPriority(){
     return '<h3 class="mt">'+title+' ('+list.length+')</h3><p class="small muted">'+desc+'</p>'
       +'<table class="tbl"><tr><th>Product</th><th>Company</th><th class="num">Stock</th><th class="num">Sellable</th><th class="num">Alert Qty</th><th class="num">Value</th><th>Status</th></tr>'+rows+'</table>';
   };
-  return '<div class="toolbar"><b style="font-size:16px">Priority Stock</b><span style="flex:1"></span><button class="btn btn-blue btn-sm" onclick="wh_printPriority()">🖨 Print</button></div>'
+  return '<div class="toolbar"><b style="font-size:16px">Priority Stock</b><span style="flex:1"></span><input class="grow" id="wh-pri-search" placeholder="Search product..." value="'+esc(wh_priQ)+'" oninput="wh_priSearch(this)" autocomplete="off"><button class="btn btn-blue btn-sm" onclick="wh_printPriority()">🖨 Print</button></div>'
     +'<p class="small muted mb">Har product ki priority Inventory → Edit Product se set hoti hai. High priority items sab se zaroori hain — in ka stock kabhi khatam nahi hona chahiye.</p>'
     +'<div class="grid4 mb">'
     +'<div class="stat"><div class="lbl">High Priority</div><div class="val">'+rep.high.length+'</div><div class="sub">sab se zaroori items</div></div>'
@@ -697,8 +858,10 @@ function wh_minStockGo(){
   wh_minQty=Math.round((Number(el?el.value:0)||0)*100)/100;
   render();
 }
+function wh_minSearch(el){ var pos=el.selectionStart; wh_minQ=el.value; render(); keepSearchFocus("wh-min-search", pos); }
 function wh_vTabMinStock(){
-  var list=wh_minStockList(wh_minQty);
+  var q=(wh_minQ||"").toLowerCase();
+  var list=wh_minStockList(wh_minQty).filter(function(p){ return !q || ((p.name||"")+" "+(p.sku||"")+" "+wh_companyNameForProduct(p)).toLowerCase().indexOf(q)>=0; });
   var rows=list.map(function(p){
     return '<tr><td><b>'+esc(p.name)+'</b><div class="small">'+esc(p.sku||"")+' • '+esc(p.category||"General")+'</div></td>'
       +'<td>'+esc(wh_companyNameForProduct(p))+'</td>'
@@ -708,7 +871,7 @@ function wh_vTabMinStock(){
       +'<td class="num">'+fmtNum(p.alertQty)+'</td>'
       +'<td><button class="btn btn-ghost btn-sm" onclick="viewProduct(\''+p.id+'\')">View</button></td></tr>';
   }).join("");
-  return '<div class="toolbar"><b style="font-size:16px">Minimum Stock Query</b><span style="flex:1"></span><button class="btn btn-blue btn-sm" onclick="wh_printMinStock()">🖨 Print</button></div>'
+  return '<div class="toolbar"><b style="font-size:16px">Minimum Stock Query</b><span style="flex:1"></span><input class="grow" id="wh-min-search" placeholder="Search product..." value="'+esc(wh_minQ)+'" oninput="wh_minSearch(this)" autocomplete="off"><button class="btn btn-blue btn-sm" onclick="wh_printMinStock()">🖨 Print</button></div>'
     +'<p class="small muted mb">Koi bhi tadad likhein — us se KAM stock wali tamam items dikh jayengi. (Dynamic One wali "manual minimum stock" query.)</p>'
     +'<div class="toolbar"><label style="margin:0">Show items below</label>'
     +'<input id="wh-min-input" type="number" min="0" step="any" value="'+wh_minQty+'" style="width:120px" onkeydown="if(event.key===\'Enter\')wh_minStockGo()">'
@@ -718,7 +881,7 @@ function wh_vTabMinStock(){
     +(list.length
       ? '<p class="small mb"><b>'+list.length+'</b> items ka stock <b>'+fmtNum(wh_minQty)+'</b> se kam hai.</p>'
         +'<table class="tbl"><tr><th>Product</th><th>Company</th><th class="num">Stock</th><th class="num">Sellable</th><th>Priority</th><th class="num">Alert Qty</th><th></th></tr>'+rows+'</table>'
-      : '<div class="empty">Koi item '+fmtNum(wh_minQty)+' se kam stock mein nahi hai. 👍</div>');
+      : '<div class="empty">'+(q?"Is search mein koi item nahi mila.":"Koi item "+fmtNum(wh_minQty)+" se kam stock mein nahi hai. 👍")+'</div>');
 }
 function wh_printMinStock(){
   var list=wh_minStockList(wh_minQty);
@@ -775,8 +938,19 @@ function wh_vTabCompanies(){
 }
 
 /* ---------------- tab: company reports ---------------- */
+function wh_regSearch(el){ var pos=el.selectionStart; wh_regQ=el.value; render(); keepSearchFocus("wh-reg-search", pos); }
 function wh_vTabReports(){
-  var reg=wh_companyRegister();
+  var q=(wh_regQ||"").toLowerCase();
+  var reg=wh_companyRegister().filter(function(g){
+    if(!q) return true;
+    if(((g.name||"")+" "+(g.type||"")+" "+(g.category||"")).toLowerCase().indexOf(q)>=0) return true;
+    /* product naam se bhi: jis company ki koi product match kare, wo row dikhe */
+    return DB.products.some(function(p){
+      var c=wh_companyOfProduct(p);
+      var key=c ? ("c:"+c.id) : ((p.manufacturer||"").trim() ? ("m:"+normName(p.manufacturer)) : "none");
+      return key===g.key && ((p.name||"")+" "+(p.sku||"")).toLowerCase().indexOf(q)>=0;
+    });
+  });
   var regRows=reg.map(function(g){
     return '<tr><td><b>'+esc(g.name)+'</b>'+(g.linked?"":' <span class="badge b-gray">unlinked</span>')+'</td>'
       +'<td>'+esc(g.type)+'</td><td>'+esc(g.category)+'</td>'
@@ -787,7 +961,11 @@ function wh_vTabReports(){
       +'<td class="num"><b>'+fmtNum(g.current)+'</b></td>'
       +'<td class="num">'+maskAmt(fmt(Math.round(g.value)))+'</td></tr>';
   }).join("");
-  var exp=wh_companyExpiry();
+  var exp=wh_companyExpiry().map(function(g){
+    if(!q) return g;
+    if((g.name||"").toLowerCase().indexOf(q)>=0) return g;
+    return {name:g.name, items:g.items.filter(function(x){ return (x.p.name||"").toLowerCase().indexOf(q)>=0; })};
+  }).filter(function(g){ return g.items.length>0; });
   var expHtml=exp.length ? exp.map(function(g){
     var rows=g.items.map(function(x){
       return '<tr'+(x.days<0?' class="low"':"")+'>'
@@ -800,11 +978,11 @@ function wh_vTabReports(){
     }).join("");
     return '<h4 class="mt">'+esc(g.name)+' ('+g.items.length+' batches)</h4>'
       +'<table class="tbl"><tr><th>Product</th><th>Batch No</th><th>Warehouse</th><th class="num">Qty</th><th>Expiry</th><th class="num">Days Left</th></tr>'+rows+'</table>';
-  }).join("") : '<div class="empty">Kisi batch ki expiry date nahi hai.</div>';
-  return '<div class="toolbar"><b style="font-size:16px">Company-wise Stock Register</b><span style="flex:1"></span><button class="btn btn-blue btn-sm" onclick="wh_printRegister()">🖨 Print Register</button></div>'
+  }).join("") : '<div class="empty">'+(q?"Is search mein koi batch nahi mila.":"Kisi batch ki expiry date nahi hai.")+'</div>';
+  return '<div class="toolbar"><b style="font-size:16px">Company-wise Stock Register</b><span style="flex:1"></span><input class="grow" id="wh-reg-search" placeholder="Search product / company..." value="'+esc(wh_regQ)+'" oninput="wh_regSearch(this)" autocomplete="off"><button class="btn btn-blue btn-sm" onclick="wh_printRegister()">🖨 Print Register</button></div>'
     +'<p class="small muted mb">All-time register. Opening derived hai (current + sold − purchased) — stock adjustments isi mein shamil hain. "Unlinked" rows wo products hain jin ka company master se link nahi (manufacturer text se group hue).</p>'
     +(regRows?'<table class="tbl"><tr><th>Company</th><th>Type</th><th>Category</th><th class="num">Products</th><th class="num">Opening</th><th class="num">Purchased</th><th class="num">Sold</th><th class="num">Current</th><th class="num">Value</th></tr>'+regRows+'</table>'
-      :'<div class="empty">Abhi koi product nahi hai.</div>')
+      :'<div class="empty">'+(q?"Is search mein koi company nahi mili.":"Abhi koi product nahi hai.")+'</div>')
     +'<h3 class="mt">Company-wise Expiry View</h3>'
     +'<p class="small muted mb">Har company ki batches expiry ke hisab se — sab se pehle expire hone wali upar. FEFO inhein pehle bechega; EXPIRED wali sale se BLOCK hain.</p>'
     +expHtml;
