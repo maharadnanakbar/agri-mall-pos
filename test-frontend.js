@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.2: dynamic statusbar version
-    ok('statusbar shows v1.3.1-desktop', html.indexOf('v1.3.1-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.2-desktop', html.indexOf('v1.3.2-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -296,6 +296,26 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('badge F1 Dashboard / F2 New Sale', _hint('dashboard') === 'F1' && _hint('newsale') === 'F2');
     ok('badge F11 Recovery', _hint('recovery') === 'F11');
     ok('no badge on non-F-key items', _hint('warehouse') == null && _hint('logs') == null && _hint('guide') == null);
+    // v1.3.2: window drag — mousedown on topbar (not on a button) starts dragging
+    // (data-tauri-drag-region hit-testing failed on the owner's PC)
+    ok('drag: bridge calls win_start_dragging', html.indexOf("invoke('win_start_dragging')") >= 0);
+    window.eval(`window.__TAURI__={core:{invoke:function(cmd){ window.__dragCalls=(window.__dragCalls||[]); window.__dragCalls.push(cmd); return Promise.resolve(); }}}; window.__dragCalls=[];`);
+    doc.getElementById('view-title').dispatchEvent(new window.MouseEvent('mousedown', {button:0, bubbles:true, cancelable:true}));
+    await wait(50);
+    ok('drag: mousedown on topbar title calls win_start_dragging', (window.__dragCalls||[]).indexOf('win_start_dragging') >= 0, 'calls=' + JSON.stringify(window.__dragCalls||[]));
+    window.eval(`window.__dragCalls=[];`);
+    doc.getElementById('menu-btn').dispatchEvent(new window.MouseEvent('mousedown', {button:0, bubbles:true, cancelable:true}));
+    await wait(50);
+    ok('drag: mousedown on topbar button does NOT drag', (window.__dragCalls||[]).indexOf('win_start_dragging') < 0, 'calls=' + JSON.stringify(window.__dragCalls||[]));
+    window.eval(`window.__dragCalls=[];`);
+    doc.getElementById('view-title').dispatchEvent(new window.MouseEvent('mousedown', {button:2, bubbles:true, cancelable:true}));
+    await wait(50);
+    ok('drag: right-button mousedown does NOT drag', (window.__dragCalls||[]).indexOf('win_start_dragging') < 0, 'calls=' + JSON.stringify(window.__dragCalls||[]));
+    window.eval(`window.__dragCalls=[];`);
+    doc.getElementById('view-title').dispatchEvent(new window.MouseEvent('mousedown', {button:1, bubbles:true, cancelable:true}));
+    await wait(50);
+    ok('drag: middle-button mousedown does NOT drag', (window.__dragCalls||[]).indexOf('win_start_dragging') < 0, 'calls=' + JSON.stringify(window.__dragCalls||[]));
+    window.eval(`delete window.__TAURI__; delete window.__dragCalls;`);
     // functional: hideAmounts masks statusbar cash (toggleAmt se flip karein — let binding hai)
     try {
       if (!window.eval('hideAmounts')) window.toggleAmt();

@@ -184,6 +184,11 @@ fn win_is_maximized(window: Window) -> Result<bool, String> {
     window.is_maximized().map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn win_start_dragging(window: Window) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
 /// Persist the live DB JSON to the per-user app-data dir (survives restarts
 /// even if WebView localStorage is ever cleared). Overwrites each time.
 #[tauri::command]
@@ -221,6 +226,7 @@ fn main() {
             win_toggle_maximize,
             win_close,
             win_is_maximized,
+            win_start_dragging,
             save_local_db,
             load_local_db
         ])

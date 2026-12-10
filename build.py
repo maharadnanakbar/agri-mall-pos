@@ -231,6 +231,14 @@ document.addEventListener('dblclick', function(e){
   var tb = e.target.closest && e.target.closest('#topbar');
   if(tb && !e.target.closest('button') && !e.target.closest('input')) window.tauriMaxToggle();
 });
+/* --- Window drag (v1.3.2): data-tauri-drag-region hit-testing is unreliable
+   on some PCs when the topbar is packed with buttons, so start the drag
+   explicitly via the Rust command. Same target guard as dblclick above. --- */
+document.addEventListener('mousedown', function(e){
+  if(e.button !== 0) return;
+  var tb = e.target.closest && e.target.closest('#topbar');
+  if(tb && !e.target.closest('button, input, select, textarea, a')) invoke('win_start_dragging').catch(function(){});
+});
 /* --- Live DB persistence to disk (Fix: restart par sales ghaib) --- */
 var localSaveT = null;
 function scheduleLocalSave(){
