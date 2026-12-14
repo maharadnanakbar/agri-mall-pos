@@ -396,7 +396,7 @@ hr.sep{border:none; border-top:1px solid var(--line); margin:16px 0}
 <div id="toast-root"></div>
 <div id="print-area"></div>
 
-<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.3","version":1}</script>
+<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.4","version":1}</script>
 <script>
 "use strict";
 /* ================================================================
@@ -999,7 +999,7 @@ function uniqueSaleNo(no){
 function dedupeInvoiceNos(){
   // duplicate invoice numbers khud theek karein (phone+laptop sync par ho sakta hai) — baad wali (nayi ts) sale ka number badalta hai
   const seen={}; let changed=false;
-  const sorted=DB.sales.slice().sort((a,b)=>((a.ts||0)-(b.ts||0)||(a.id||"").localeCompare(b.id||"")));
+  const sorted=DB.sales.slice().sort((a,b)=>((a.date||"").localeCompare(b.date||"")||(a.ts||0)-(b.ts||0)||(a.id||"").localeCompare(b.id||"")));
   sorted.forEach(s=>{
     if(!s.no) return;
     if(seen[s.no]){
@@ -1318,7 +1318,7 @@ function mergeSheetDB(remote, remoteSavedAt){
 // Receipt numbers bhi kabhi same na hon (invoice wali guard ki tarah)
 function dedupeReceiptNos(){
   const seen={}; let changed=false;
-  const sorted=DB.payments.slice().sort((a,b)=>(a.ts||0)-(b.ts||0));
+  const sorted=DB.payments.slice().sort((a,b)=>((a.date||"").localeCompare(b.date||"")||(a.ts||0)-(b.ts||0)||(a.id||"").localeCompare(b.id||"")));
   sorted.forEach(p=>{
     if(!p.no) return;
     if(seen[p.no]){
@@ -1686,7 +1686,9 @@ function supKhataEntries(s){
   });
   supPayments(s).forEach(p=>es.push({id:p.id, kind:"payment", ts:p.ts, date:p.date, d:(p.type==="in"?"Payment return (wapsi)":"Payment paid (adaigi)")+(p.no?" • "+p.no:"")+(p.purpose?" — "+p.purpose:""), debit:p.type==="in"?Number(p.amount)||0:0, credit:p.type!=="in"?Number(p.amount)||0:0}));
   (DB.journals||[]).filter(j=>j.fromAccountId===s.id||j.toAccountId===s.id).forEach(j=>es.push({ts:j.ts, date:j.date, d:"Journal transfer"+(j.note?" — "+j.note:"")+(j.fromAccountId===s.id?" (to "+ac_partyName(j.toAccountId)+")":" (from "+ac_partyName(j.fromAccountId)+")"), debit:j.toAccountId===s.id?j.amount:0, credit:j.fromAccountId===s.id?j.amount:0}));
-  es.sort((a,b)=>a.ts-b.ts);
+  /* v1.3.4: ledger tareekh ke hisaab se — ts type/migration ka waqt hai,
+     backdated entries ts-sort se aage-peeche dikhti thin (running balance zigzag) */
+  es.sort((a,b)=>((a.date||"")<(b.date||"")?-1:((a.date||"")>(b.date||"")?1:(a.ts||0)-(b.ts||0))));
   return es;
 }
 
@@ -2675,7 +2677,7 @@ function doReturn(id){
 function vParked(){
   if(!DB.parked.length) return '<div class="card"><div class="empty"><div class="big">\u23f8\ufe0f</div>No parked sales.</div></div>';
   return '<div class="card"><h3>Parked Sales</h3><table class="tbl"><tr><th>#</th><th>Customer</th><th>Items</th><th class="num">Est. Total</th><th>Parked At</th><th></th></tr>'+
-    DB.parked.map((p,i)=>{ const _sub=p.items.reduce((a,it)=>a+it.qty*it.rate,0); const tot=p.discMode==="pct"?Math.max(0,Math.round(_sub*(1-(Number(p.discount)||0)/100))):Math.max(0,Math.round(_sub)-(Number(p.discount)||0));
+    DB.parked.slice().sort((a,b)=>(b.ts||0)-(a.ts||0)).map((p,i)=>{ const _sub=p.items.reduce((a,it)=>a+it.qty*it.rate,0); const tot=p.discMode==="pct"?Math.max(0,Math.round(_sub*(1-(Number(p.discount)||0)/100))):Math.max(0,Math.round(_sub)-(Number(p.discount)||0));
       return '<tr><td>'+(i+1)+'</td><td>'+esc(p.walkin?"Walk-in":p.customerName)+'</td><td>'+p.items.length+'</td><td class="num">'+fmt(tot)+'</td><td>'+new Date(p.ts).toLocaleString()+'</td>'+
       '<td><button class="btn btn-green btn-sm" onclick="resumePark(\''+p.id+'\')">Resume</button> <button class="btn btn-red btn-sm" onclick="delPark(\''+p.id+'\')">Delete</button></td></tr>'; }).join("")+'</table></div>';
 }
@@ -3954,9 +3956,9 @@ function holdSearch(el){ const pos=el.selectionStart; holdQ=el.value; render(); 
 function vHolds(){
   const q=(holdQ||"").toLowerCase();
   const match=h=>!q||((h.customerName||"")+" "+(h.walkinPhone||"")+" "+(h.items||[]).map(it=>it.name||"").join(" ")+" "+(h.notes||"")).toLowerCase().includes(q);
-  const allAct=DB.holds.filter(h=>h.status==="active").sort((a,b)=>b.ts-a.ts);
+  const allAct=DB.holds.filter(h=>h.status==="active").sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.ts||0)-(a.ts||0)));
   const act=allAct.filter(match);
-  const allDone=DB.holds.filter(h=>h.status!=="active").sort((a,b)=>b.ts-a.ts);
+  const allDone=DB.holds.filter(h=>h.status!=="active").sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.ts||0)-(a.ts||0)));
   const done=allDone.filter(match);
   const adv=allAct.reduce((a,h)=>a+Number(h.advance||0),0);
   const due=allAct.reduce((a,h)=>a+Math.max(0,(Number(h.total)||0)-Number(h.advance||0)),0);
@@ -4127,7 +4129,7 @@ function delHold(id){
 
 /* ---------------- temp ledger (kachcha khata) ---------------- */
 function vTempLedger(){
-  const rows=DB.tempLedger.slice().sort((a,b)=>b.ts-a.ts);
+  const rows=DB.tempLedger.slice().sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.ts||0)-(a.ts||0)));
   const tin=rows.filter(e=>e.type==="in").reduce((a,e)=>a+Number(e.amount),0);
   const tout=rows.filter(e=>e.type==="out").reduce((a,e)=>a+Number(e.amount),0);
   const bal=tin-tout;
@@ -4373,7 +4375,9 @@ function khataEntries(c){
   });
   DB.payments.filter(p=>p.accountId===c.id).forEach(p=>es.push({id:p.id, kind:"payment", ts:p.ts, date:p.date, d:(p.type==="in"?"Payment received (jama)":"Payment given")+(p.ref?" \u2022 ref "+p.ref:"")+(p.purpose?" \u2014 "+p.purpose:""), debit:p.type==="out"?p.amount:0, credit:p.type==="in"?p.amount:0}));
   (DB.journals||[]).filter(j=>j.fromAccountId===c.id||j.toAccountId===c.id).forEach(j=>es.push({ts:j.ts, date:j.date, d:"Journal transfer"+(j.note?" \u2014 "+j.note:"")+(j.fromAccountId===c.id?" (to "+ac_partyName(j.toAccountId)+")":" (from "+ac_partyName(j.fromAccountId)+")"), debit:j.toAccountId===c.id?j.amount:0, credit:j.fromAccountId===c.id?j.amount:0}));
-  es.sort((a,b)=>a.ts-b.ts);
+  /* v1.3.4: ledger tareekh ke hisaab se — ts type/migration ka waqt hai,
+     backdated entries ts-sort se aage-peeche dikhti thin (running balance zigzag) */
+  es.sort((a,b)=>((a.date||"")<(b.date||"")?-1:((a.date||"")>(b.date||"")?1:(a.ts||0)-(b.ts||0))));
   return es;
 }
 
