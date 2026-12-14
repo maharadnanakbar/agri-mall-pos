@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.3: dynamic statusbar version
-    ok('statusbar shows v1.3.3-desktop', html.indexOf('v1.3.3-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.4-desktop', html.indexOf('v1.3.4-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -2806,6 +2806,72 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       const _pur13b = DBget().purchases.find(o => o.id === 'pur-pid13');
       ok('v1.3.3 pid V2 runs once only (flag set, late item stays unlinked)',
         DBget().settings.purchasePidBackfilledV2 === true && !_pur13b.items[4].pid);
+
+      // ---- v1.3.4 entry ordering (ledger date aage-peeche: ts-sort se
+      // backdated/batch-typed entries tareekh se bahar dikhti thin) ----
+      resetDB(); await loginAdmin();
+      const _t14 = Date.now();
+      window.eval(`
+        DB.customers.push({id:'cus-ord14', name:'Order Test', phone:'', village:'', opening:1000, openingDir:'owed'});
+        DB.sales.push({id:'sale-ord14-a', no:'INV-ORD-A', date:'2026-11-10', ts:${_t14}, customerId:'cus-ord14', customerName:'Order Test', items:[], subtotal:5000, discount:0, total:5000, paid:0, due:5000, cashPaid:0, method:'credit', by:'admin'});
+        DB.payments.push({id:'pay-ord14-a', no:'RCPT-ORD-A', date:'2026-11-12', ts:${_t14 - 12*86400000}, type:'in', amount:2000, method:'cash', status:'cleared', accountId:'cus-ord14', accountName:'Order Test'});
+        DB.payments.push({id:'pay-ord14-b', no:'RCPT-ORD-B', date:'2026-11-15', ts:${_t14 - 9*86400000}, type:'in', amount:500, method:'cash', status:'cleared', accountId:'cus-ord14', accountName:'Order Test'});
+        DB.sales.push({id:'sale-ord14-b', no:'INV-ORD-B', date:'2026-11-15', ts:${_t14 - 8*86400000}, customerId:'cus-ord14', customerName:'Order Test', items:[], subtotal:1000, discount:0, total:1000, paid:0, due:1000, cashPaid:0, method:'credit', by:'admin'});
+      `);
+      const ke14 = window.khataEntries(DBget().customers.find(c => c.id === 'cus-ord14'));
+      ok('v1.3.4 customer ledger opening balance first', ke14[0].d === 'Opening balance');
+      ok('v1.3.4 customer ledger in date order (backdated sale before later payment)',
+        ke14.map(e => e.date).join(',') === ',2026-11-10,2026-11-12,2026-11-15,2026-11-15',
+        ke14.map(e => e.date + ':' + e.d).join(' | '));
+      ok('v1.3.4 customer ledger same-date entries keep ts order',
+        ke14[3].id === 'pay-ord14-b' && ke14[4].id === 'sale-ord14-b');
+      let run14 = 0; const runs14 = ke14.map(e => (run14 += (Number(e.debit) || 0) - (Number(e.credit) || 0)));
+      ok('v1.3.4 customer ledger running balance follows date order',
+        JSON.stringify(runs14) === JSON.stringify([1000, 6000, 4000, 3500, 4500]), JSON.stringify(runs14));
+      ok('v1.3.4 customer ledger final balance = custBalance',
+        runs14[runs14.length - 1] === window.custBalance(DBget().customers.find(c => c.id === 'cus-ord14')));
+
+      window.eval(`
+        DB.suppliers.push({id:'sup-ord14', name:'Order Sup', phone:'', opening:0});
+        DB.purchases.push({id:'pur-ord14-a', supplier:'Order Sup', date:'2026-11-05', ts:${_t14}, items:[], total:8000, advance:0, status:'received'});
+        DB.payments.push({id:'pay-ord14-c', no:'RCPT-ORD-C', date:'2026-11-07', ts:${_t14 - 17*86400000}, type:'out', amount:3000, method:'cash', status:'cleared', accountId:'sup-ord14', accountName:'Order Sup'});
+      `);
+      const se14 = window.supKhataEntries(DBget().suppliers.find(x => x.id === 'sup-ord14'));
+      ok('v1.3.4 supplier ledger opening first + date order',
+        se14[0].d === 'Opening balance' && se14.map(e => e.date).join(',') === ',2026-11-05,2026-11-07',
+        se14.map(e => e.date + ':' + e.d).join(' | '));
+      let srun14 = 0; se14.forEach(e => { srun14 += (Number(e.debit) || 0) - (Number(e.credit) || 0); });
+      ok('v1.3.4 supplier ledger final balance = supBalance',
+        srun14 === window.supBalance(DBget().suppliers.find(x => x.id === 'sup-ord14')), 'run=' + srun14);
+
+      window.eval(`
+        DB.holds.push({id:'hold-ord14-old', date:'2026-11-01', ts:${_t14}, customerId:null, customerName:'HoldOld14', items:[{name:'X', qty:1, unit:'bag', rate:100, amount:100}], subtotal:100, discount:0, total:100, advance:0, status:'active', notes:''});
+        DB.holds.push({id:'hold-ord14-new', date:'2026-11-20', ts:${_t14 - 4*86400000}, customerId:null, customerName:'HoldNew14', items:[{name:'X', qty:1, unit:'bag', rate:100, amount:100}], subtotal:100, discount:0, total:100, advance:0, status:'active', notes:''});
+        DB.tempLedger.push({id:'tmp-ord14-old', date:'2026-11-02', ts:${_t14}, type:'in', amount:100, desc:'TempOld14', by:'admin'});
+        DB.tempLedger.push({id:'tmp-ord14-new', date:'2026-11-21', ts:${_t14 - 3*86400000}, type:'in', amount:100, desc:'TempNew14', by:'admin'});
+        DB.parked.push({id:'park-ord14-old', ts:${_t14 - 2*86400000}, walkin:true, customerName:'', items:[{name:'X', qty:1, rate:100}], discount:0, discMode:'rs'});
+        DB.parked.push({id:'park-ord14-new', ts:${_t14}, walkin:true, customerName:'', items:[{name:'Y', qty:1, rate:100}], discount:0, discMode:'rs'});
+      `);
+      const holdsHtml14 = window.vHolds();
+      ok('v1.3.4 holds list newest date first',
+        holdsHtml14.indexOf('HoldNew14') >= 0 && holdsHtml14.indexOf('HoldNew14') < holdsHtml14.indexOf('HoldOld14'));
+      const tempHtml14 = window.vTempLedger();
+      ok('v1.3.4 temp ledger newest date first',
+        tempHtml14.indexOf('TempNew14') >= 0 && tempHtml14.indexOf('TempNew14') < tempHtml14.indexOf('TempOld14'));
+      const parkHtml14 = window.vParked();
+      ok('v1.3.4 parked list newest parked first',
+        parkHtml14.indexOf('park-ord14-new') >= 0 && parkHtml14.indexOf('park-ord14-new') < parkHtml14.indexOf('park-ord14-old'));
+
+      window.eval(`
+        DB.sales.push({id:'sale-ord14-dup-a', no:'INV-20261110-0007', date:'2026-11-10', ts:${_t14}, customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:100, discount:0, total:100, paid:100, due:0, cashPaid:100, method:'cash', by:'admin'});
+        DB.sales.push({id:'sale-ord14-dup-b', no:'INV-20261110-0007', date:'2026-11-11', ts:${_t14 - 86400000}, customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:100, discount:0, total:100, paid:100, due:0, cashPaid:100, method:'cash', by:'admin'});
+      `);
+      window.dedupeInvoiceNos();
+      const dupA14 = DBget().sales.find(x => x.id === 'sale-ord14-dup-a');
+      const dupB14 = DBget().sales.find(x => x.id === 'sale-ord14-dup-b');
+      ok('v1.3.4 dedupe: record matching number date keeps it (typed later)',
+        dupA14.no === 'INV-20261110-0007' && dupB14.no !== 'INV-20261110-0007',
+        'a=' + dupA14.no + ' b=' + dupB14.no);
 
       // settings merge: custom category + shop identity + theme from remote
       window.eval(`
