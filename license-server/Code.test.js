@@ -532,6 +532,46 @@ check('M-S12: auth ran twice (outer + inside lock)', authCalls === 2, authCalls)
 sandbox.syncAuth_ = origAuth;
 const s12Pull = post({ action: 'syncPull', key: kS8.key, machineId: 'PC-S8' });
 check('M-S12: rejected push wrote nothing', s12Pull.seq === 7 && JSON.stringify(s12Pull.db) === JSON.stringify(S8_DB6));
+// ---------- v1.3.3: server tombstone union (clock-jump prune protection) ----------
+const kTomb = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Tomb Shop', type: 'lifetime' } });
+post({ action: 'activate', key: kTomb.key, machineId: 'PC-T1' });
+const _tNow = Date.now();
+const TOMB_DB1 = JSON.parse(JSON.stringify(SYNC_DB));
+TOMB_DB1.savedAt = _tNow;
+TOMB_DB1.deleted = [
+  { id: 'gone-1', ts: _tNow - 10 * 86400000 },
+  { id: 'gone-old', ts: _tNow - 100 * 86400000 },
+  { id: 'gone-max', ts: _tNow - 20 * 86400000 },
+];
+const tPush1 = post({ action: 'syncPush', key: kTomb.key, machineId: 'PC-T1', baseSeq: null, savedAt: _tNow, db: TOMB_DB1 });
+check('v1.3.3 tombstone shop first push ok', tPush1.ok === true && tPush1.seq === 1, tPush1);
+const tPull1 = post({ action: 'syncPull', key: kTomb.key, machineId: 'PC-T1' });
+check('v1.3.3 server expires >90d tombstones by server clock, keeps fresh',
+  tPull1.db.deleted.some(d => d.id === 'gone-1') && tPull1.db.deleted.some(d => d.id === 'gone-max') &&
+  !tPull1.db.deleted.some(d => d.id === 'gone-old'), tPull1.db.deleted);
+// clock-jumped client wiped its tombstones and pushes empty deleted[]
+const TOMB_DB2 = JSON.parse(JSON.stringify(TOMB_DB1));
+TOMB_DB2.savedAt = _tNow + 1000;
+TOMB_DB2.deleted = [];
+const tPush2 = post({ action: 'syncPush', key: kTomb.key, machineId: 'PC-T1', baseSeq: 1, savedAt: _tNow + 1000, db: TOMB_DB2 });
+check('v1.3.3 empty-deleted push ok', tPush2.ok === true && tPush2.seq === 2, tPush2);
+const tPull2 = post({ action: 'syncPull', key: kTomb.key, machineId: 'PC-T1' });
+check('v1.3.3 union keeps stored tombstones against empty incoming list',
+  tPull2.db.deleted.some(d => d.id === 'gone-1') && tPull2.db.deleted.some(d => d.id === 'gone-max'), tPull2.db.deleted);
+const TOMB_DB3 = JSON.parse(JSON.stringify(TOMB_DB2));
+TOMB_DB3.savedAt = _tNow + 2000;
+TOMB_DB3.deleted = [
+  { id: 'gone-max', ts: _tNow - 5 * 86400000 },
+  { id: 'gone-2', ts: _tNow - 1 * 86400000 },
+];
+const tPush3 = post({ action: 'syncPush', key: kTomb.key, machineId: 'PC-T1', baseSeq: 2, savedAt: _tNow + 2000, db: TOMB_DB3 });
+check('v1.3.3 union push ok', tPush3.ok === true && tPush3.seq === 3, tPush3);
+const tPull3 = post({ action: 'syncPull', key: kTomb.key, machineId: 'PC-T1' });
+const _goneMax = tPull3.db.deleted.find(d => d.id === 'gone-max');
+check('v1.3.3 union keeps max ts per id + merges new tombstones',
+  _goneMax && _goneMax.ts === _tNow - 5 * 86400000 &&
+  tPull3.db.deleted.some(d => d.id === 'gone-1') && tPull3.db.deleted.some(d => d.id === 'gone-2'),
+  tPull3.db.deleted);
 // adminDelete removes the registry row but keeps the shop spreadsheet (backup)
 const k3RegBefore = fakeSS._tabStore('SyncRegistry').find(r => r[0] === k3.key);
 const k3SsId = k3RegBefore && k3RegBefore[1];

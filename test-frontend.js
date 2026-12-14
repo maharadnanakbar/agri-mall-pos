@@ -248,8 +248,8 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     // Upgrade 3: thermal print
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
-    // v1.3.2: dynamic statusbar version
-    ok('statusbar shows v1.3.2-desktop', html.indexOf('v1.3.2-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    // v1.3.3: dynamic statusbar version
+    ok('statusbar shows v1.3.3-desktop', html.indexOf('v1.3.3-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -2741,6 +2741,71 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
         mergeSheetDB(remote, Date.now());
       `);
       ok('AUDIT mergeSheetDB tombstone removes deleted stockTransfer', !DBget().stockTransfers.some(t => t.id === 'st-audit2'));
+
+      // ---- v1.3.3 clock-jump hardening (PC date 2084 par jump: prune ne
+      // saare 231 tombstones saaf kar diye thay, savedAt future me atak gaya) ----
+      resetDB(); await loginAdmin();
+      const _now13 = Date.now();
+      const _jump13 = _now13 + 58 * 365 * 86400000; // ~2084
+      window.eval(`
+        DB.sales.push({id:'sale-clock13', no:'INV-CLOCK-1', date:todayStr(), ts:${_now13}, customerId:'', customerName:'Walk-in', walkin:true, items:[], subtotal:100, discount:0, total:100, paid:100, due:0, cashPaid:100, method:'cash', by:'admin'});
+        DB.deleted = [{id:'tomb-recent13', ts:${_now13 - 10 * 86400000}}, {id:'tomb-mid13', ts:${_now13 - 80 * 86400000}}];
+        DB.settings.lastSheetAt = ${_now13};
+      `);
+      window.eval(`window.__realNow13 = Date.now; Date.now = function(){ return ${_jump13}; }; applyTombstones(); Date.now = window.__realNow13; delete window.__realNow13;`);
+      ok('v1.3.3 prune with clock jumped +58y keeps all tombstones',
+        DBget().deleted.some(d => d.id === 'tomb-recent13') && DBget().deleted.some(d => d.id === 'tomb-mid13'),
+        'deleted=' + JSON.stringify(DBget().deleted.map(d => d.id)));
+      window.eval(`
+        const remote13 = JSON.parse(JSON.stringify(DB));
+        window.__realNow13 = Date.now; Date.now = function(){ return ${_jump13}; };
+        mergeSheetDB(remote13, ${_now13});
+        Date.now = window.__realNow13; delete window.__realNow13;
+      `);
+      ok('v1.3.3 mergeSheetDB prune with jumped clock keeps tombstones',
+        DBget().deleted.some(d => d.id === 'tomb-recent13') && DBget().deleted.some(d => d.id === 'tomb-mid13'),
+        'deleted=' + JSON.stringify(DBget().deleted.map(d => d.id)));
+      window.eval(`DB.deleted.push({id:'tomb-old13', ts:Date.now() - 100 * 86400000}); applyTombstones();`);
+      ok('v1.3.3 prune with correct clock still removes >90d tombstones',
+        !DBget().deleted.some(d => d.id === 'tomb-old13') && DBget().deleted.some(d => d.id === 'tomb-recent13') && DBget().deleted.some(d => d.id === 'tomb-mid13'),
+        'deleted=' + JSON.stringify(DBget().deleted.map(d => d.id)));
+      window.eval(`DB.savedAt = ${_jump13}; clampSavedAt();`);
+      ok('v1.3.3 savedAt clamp resets 2084 savedAt to now',
+        DBget().savedAt <= Date.now() + 1000 && DBget().savedAt >= _now13 - 1000, 'savedAt=' + DBget().savedAt);
+      ok('v1.3.3 savedAt clamp is logged', DBget().logs.some(l => l.action === 'savedAt clock clamp'));
+      const _sane13 = Date.now() - 3600000;
+      window.eval(`DB.savedAt = ${_sane13}; clampSavedAt();`);
+      ok('v1.3.3 savedAt clamp leaves sane savedAt untouched', DBget().savedAt === _sane13, 'savedAt=' + DBget().savedAt);
+
+      // ---- v1.3.3 purchase pid backfill V2 (28 live items bina pid thay) ----
+      resetDB(); await loginAdmin();
+      window.eval(`
+        DB.products.push({id:'prd-gropper13', name:'Gropper 20% WG', unit:'packet', cost:115, price:220, stock:5, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.products.push({id:'prd-khal13', name:'Khal Binola', unit:'kg', cost:93, price:120, stock:50, batches:[], alertQty:5, active:true, ts:Date.now()});
+        DB.products.push({id:'prd-dup13a', name:'Dup Item', unit:'pcs', cost:10, price:20, stock:1, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.products.push({id:'prd-dup13b', name:'dup item', unit:'pcs', cost:10, price:20, stock:1, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.purchases.push({id:'pur-pid13', supplier:'Test Sup', date:todayStr(), ts:Date.now(), status:'received', total:400, items:[
+          {name:'GROPPER 20% WG', qty:1, rate:115, amount:115, recQty:1},
+          {name:'KHAL BINOLA', qty:1, rate:93, amount:93, recQty:1},
+          {name:'Dup Item', qty:1, rate:10, amount:10, recQty:1},
+          {name:'No Such Product XYZ', qty:1, rate:10, amount:10, recQty:1}
+        ]});
+        DB.settings.purchasePidBackfilled = true; DB.settings.titleCaseNamesDone = true;
+        DB.settings.purchasePidBackfilledV2 = undefined;
+        migrateDB();
+      `);
+      const _pur13 = DBget().purchases.find(o => o.id === 'pur-pid13');
+      ok('v1.3.3 pid V2 links missing-pid item by normalized name + refreshes snapshot',
+        _pur13.items[0].pid === 'prd-gropper13' && _pur13.items[0].name === 'Gropper 20% WG' &&
+        _pur13.items[1].pid === 'prd-khal13' && _pur13.items[1].name === 'Khal Binola',
+        JSON.stringify(_pur13.items.map(it => [it.name, it.pid || null])));
+      ok('v1.3.3 pid V2 leaves ambiguous/no match unlinked',
+        !_pur13.items[2].pid && !_pur13.items[3].pid,
+        JSON.stringify(_pur13.items.map(it => [it.name, it.pid || null])));
+      window.eval(`DB.purchases.find(o => o.id === 'pur-pid13').items.push({name:'GROPPER 20% WG', qty:1, rate:115, amount:115, recQty:1}); migrateDB();`);
+      const _pur13b = DBget().purchases.find(o => o.id === 'pur-pid13');
+      ok('v1.3.3 pid V2 runs once only (flag set, late item stays unlinked)',
+        DBget().settings.purchasePidBackfilledV2 === true && !_pur13b.items[4].pid);
 
       // settings merge: custom category + shop identity + theme from remote
       window.eval(`

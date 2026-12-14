@@ -844,6 +844,22 @@ function writeShopLightDashboard_(ss, db) {
    M-S8: naya data pehle staging slot me likha + tasdeeq kiya jata hai;
    _meta/seq sirf aakhir me badalta hai, is liye aadha fail hone wala
    push purana data kharab nahi karta. */
+/* v1.3.3 tombstone union: kisi device ki ghari jump kar jaye to us ka
+   client prune saare delete-nishan saaf karke khaali deleted[] push kar
+   sakta hai — server par pehle se mehfooz nishan kabhi is se na mitein.
+   Stored + incoming ka union (har id par max ts), phir SERVER ki ghari
+   (Apps Script Date.now hamesha theek) se 90 din se purane expire. */
+function unionTombstones_(stored, incoming) {
+  var map = {};
+  [stored, incoming].forEach(function(list) {
+    (Array.isArray(list) ? list : []).forEach(function(d) {
+      if (d && d.id) map[d.id] = Math.max(map[d.id] || 0, Number(d.ts || 0));
+    });
+  });
+  var cut = Date.now() - 90 * 86400000;
+  return Object.keys(map).filter(function(id) { return map[id] > cut; })
+    .map(function(id) { return { id: id, ts: map[id] }; });
+}
 function syncPush_(req) {
   var auth = syncAuth_(req);
   if (!auth.ok) return auth;
@@ -876,6 +892,10 @@ function syncPush_(req) {
     // faal slot hi (taake achhi fallback copy kabhi overwrite na ho).
     var activeDb = readShopDbSlot_(ss, meta.slot);
     var target = (activeDb && !activeDb.corrupt) ? (meta.slot === 'A' ? 'B' : 'A') : meta.slot;
+    // Tombstone union: stored copy ke delete-nishan incoming khaali list se
+    // kabhi na mitein (clock-jump prune protection). Corrupt/missing stored
+    // copy par union skip — incoming jaisa hai waisa (expiry phir bhi lagegi).
+    db.deleted = unionTombstones_((activeDb && !activeDb.corrupt) ? activeDb.deleted : [], db.deleted);
     try {
       writeShopDbSlot_(ss, target, db);
     } catch (e) {
