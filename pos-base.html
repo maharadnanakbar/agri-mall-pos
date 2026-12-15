@@ -396,7 +396,7 @@ hr.sep{border:none; border-top:1px solid var(--line); margin:16px 0}
 <div id="toast-root"></div>
 <div id="print-area"></div>
 
-<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.5","version":1}</script>
+<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.6","version":1}</script>
 <script>
 "use strict";
 /* ================================================================
@@ -602,7 +602,10 @@ function loadDB(){
    record JSON jeet-ta hai — side se independent, dono devices converge karein. */
 const TOMB_SKEW_MS=300000; /* M-S5: delete wins unless edit tombstone se 5 min nayi ho */
 function mergePick(oldRec, newRec){
-  const ot=Number((oldRec&&oldRec.ts)||0), nt=Number((newRec&&newRec.ts)||0);
+  /* v1.3.6: future ts (2084 clock jump) clamp — warna wo record hamesha
+     jeet-ta hai aur delete/edit kabhi nahi lagta. */
+  const _cap=Date.now()+5*60*1000;
+  const ot=Math.min(Number((oldRec&&oldRec.ts)||0),_cap), nt=Math.min(Number((newRec&&newRec.ts)||0),_cap);
   if(nt>ot) return newRec;
   if(nt<ot) return oldRec;
   return JSON.stringify(newRec||{})>=JSON.stringify(oldRec||{})?newRec:oldRec;
@@ -636,7 +639,10 @@ function mergeProductRecords(a, b){
   });
   const merged=Object.assign({}, older, newer);
   merged.batches=Object.values(bm);
-  merged.stock=Math.round(merged.batches.reduce((s,x)=>s+(Number(x.qty)||0),0)*100)/100;
+  const _als=new Set([].concat(a.aliases||[], b.aliases||[]));
+  merged.aliases=[..._als];
+  /* batches hi na hon to stock zero na karein — nayi copy ka stock rakhein */
+  merged.stock=merged.batches.length?Math.round(merged.batches.reduce((s,x)=>s+(Number(x.qty)||0),0)*100)/100:(Number(newer.stock)||0);
   merged.ts=Math.max(Number(a.ts||0), Number(b.ts||0));
   return merged;
 }
@@ -1032,9 +1038,9 @@ function dedupeInvoiceNos(){
   });
   return changed;
 }
-function nextInvoiceNo(){
+function nextInvoiceNo(dateStr){
   const p = DB.settings.invoicePrefix || "INV";
-  const t = todayStr().replace(/-/g,"");
+  const t = (dateStr||todayStr()).replace(/-/g,"");
   return uniqueSaleNo(p+"-"+t+"-"+String(maxSeqFor(DB.sales, p+"-"+t+"-")+1).padStart(4,"0"));
 }
 
@@ -1089,6 +1095,12 @@ function openRestore(input){
     try{
       const obj = JSON.parse(r.result);
       if(!obj || obj.app!==APP_TAG){ toast("Ye valid POS backup file nahi hai.", "err"); return; }
+      /* v1.3.6: poori shape validate karein pehle — kharab file DB ko
+         replace kar ke agle saveDB par asal data mita deti thi. */
+      const _d=obj.data;
+      const _shapeOk=_d && typeof _d==="object" && _d.settings && typeof _d.settings==="object"
+        && ["sales","payments","purchases","customers","suppliers","products","users"].every(k=>Array.isArray(_d[k]));
+      if(!_shapeOk){ toast("Backup file kharab hai — restore nahi hua, maujooda data mehfooz hai.", "err"); input.value=""; return; }
       if(obj.version>APP_VER){ toast("Ye backup naye version (v"+obj.version+") ka hai — pehle app update karein.", "err"); return; }
       /* C5: shop-identity check — doosri dukaan ka backup is device par
          restore ho to uska license/sheet key yahan aa jata aur data donor ki
@@ -1124,7 +1136,8 @@ function openRestore(input){
       /* Restore-away: local records jo backup me nahi — tombstone karein
          taake doosre device par bhi delete propagate ho (M-S10). */
       localIds.forEach(id=>{ if(!bakIds.has(id)) tombMap[id]=Math.max(tombMap[id]||0, Date.now()); });
-      DB = obj.data;
+      const _prevDB=DB;
+      try{ DB = obj.data; }catch(e){ DB=_prevDB; throw e; }
       DB.deleted=Object.keys(tombMap).map(id=>({id:id, ts:tombMap[id]}));
       DB.settings.license=keepLic; DB.settings.sheetSync=keepSheetSync;
       DB.settings.centralSeq=keepCentralSeq; DB.settings.syncMode=keepSyncMode;
@@ -1332,7 +1345,7 @@ function mergeSheetDB(remote, remoteSavedAt){
   if(DB.logs&&DB.logs.length>800) DB.logs.length=800;
   pruneTombstones();
   DB.savedAt=Math.min(Number(remoteSavedAt)||0, Date.now()+5*60*1000); /* v1.3.5: future savedAt clamp (2084 clock lesson) */
-  DB.settings.lastSheetAt=remoteSavedAt;
+  DB.settings.lastSheetAt=Math.min(Number(remoteSavedAt)||0, Date.now()+5*60*1000); /* v1.3.6: 2084 clamp — warna auto-sync hamesha ke liye ruk jata tha */
   try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }catch(e){}
 }
 // Receipt numbers bhi kabhi same na hon (invoice wali guard ki tarah)
@@ -1691,7 +1704,7 @@ function supPayments(s){
 }
 function supBalance(s){   // +ve = shop owes supplier, -ve = supplier owes shop (advance)
   let b = Number(s.opening)||0; if(s.openingDir==="advance") b = -b;
-  DB.purchases.forEach(o=>{ if((o.supplier||"").toLowerCase()===(s.name||"").toLowerCase()) b += (Number(o.total)||0)-(Number(o.advance)||0); });
+  DB.purchases.forEach(o=>{ if(normName(o.supplier)===normName(s.name)) b += (Number(o.total)||0)-(Number(o.advance)||0); });
   supPayments(s).forEach(p=>{ b += p.type==="in" ? (Number(p.amount)||0) : -(Number(p.amount)||0); });
   (DB.journals||[]).forEach(j=>{ if(j.fromAccountId===s.id) b -= (Number(j.amount)||0); if(j.toAccountId===s.id) b += (Number(j.amount)||0); });
   return Math.round(b);
@@ -1700,7 +1713,7 @@ function supKhataEntries(s){
   // client khata (khataEntries) jaisa: opening + purchases + payments, tareekh ke hisaab se
   const es=[]; const open=Number(s.opening)||0; const od=s.openingDir==="advance"?-open:open;
   es.push({ts:0, date:"", d:"Opening balance", debit:od>0?od:0, credit:od<0?-od:0});
-  DB.purchases.filter(o=>(o.supplier||"").toLowerCase()===(s.name||"").toLowerCase()).forEach(o=>{
+  DB.purchases.filter(o=>normName(o.supplier)===normName(s.name)).forEach(o=>{
     const det=(o.items||[]).map(it=>esc(it.name)+" ("+fmtNum(it.qty)+" "+esc(it.unit||"")+")").join(", ");
     es.push({id:o.id, kind:"purchase", ts:o.ts, date:o.date, d:"Purchase"+(o.no?" "+o.no:""), dh:det, debit:Number(o.total)||0, credit:Number(o.advance)||0});
   });
@@ -2189,7 +2202,7 @@ function dashDetail(type){
     rows+='<div class="row tot"><span>Total Kharcha (Shop + Home)</span><b>Rs '+fmt(Math.round(total))+'</b></div><div class="small">Note: Khata/supplier payments is me shamil nahi — sirf Shop/Home expenses.</div>';
   } else if(type==="lowstock"){
     title="Low / Out of Stock \u2014 Alert List";
-    const list=DB.products.filter(p=>p.active!==false&&(Number(p.stock)||0)<=(Number(p.alertQty)||0)).sort((a,b)=>(Number(a.stock)||0)-(Number(b.stock)||0));
+    const list=DB.products.filter(p=>p.active!==false&&wh_sellableQty(p)<=(Number(p.alertQty)||0)).sort((a,b)=>wh_sellableQty(a)-wh_sellableQty(b));
     rows=list.length? '<table class="tbl"><tr><th>Product</th><th class="num">Stock</th><th class="num">Alert at</th><th></th></tr>'+list.map(p=>'<tr'+(((Number(p.stock)||0)<=0)?' class="low"':"")+'><td>'+esc(p.name)+'</td><td class="num">'+fmtNum(p.stock)+' '+esc(p.unit||"")+'</td><td class="num">'+fmtNum(p.alertQty)+'</td><td>'+(isAdmin()?'<button class="btn btn-blue btn-sm" onclick="openProduct(\''+p.id+'\')">Edit</button>':"")+'</td></tr>').join("")+'</table><div class="small">Note: Alert level har product ke Edit me "Alert Qty" se badal sakte hain.</div>' : '<div class="empty">Koi low stock item nahi \u2014 sab theek hai.</div>';
   } else if(type==="margin"){
     title="Margin Alert \u2014 Price Cost Par ya Neeche";
@@ -2271,7 +2284,7 @@ function vDashboard(){
      aaj ki list me jagah le leti hain. (build.py 5b `recent` line ko
      dashRecentCount se patch karta hai, is liye wo line maujood rehni chahiye.) */
   const recentToday = DB.sales.filter(s=>s.date===todayStr()).slice().sort((a,b)=>((b.no||"").localeCompare(a.no||""))).slice(0,((DB.settings&&DB.settings.dashRecentCount)||8));
-  const low = DB.products.filter(p=>p.active!==false && (Number(p.stock)||0) <= (Number(p.alertQty)||0));
+  const low = DB.products.filter(p=>p.active!==false && wh_sellableQty(p) <= (Number(p.alertQty)||0));
   // profit: daily / weekly / monthly / overall
   const tStr=todayStr(), tMonth=tStr.slice(0,7);
   const d7=new Date(); d7.setDate(d7.getDate()-6); const wStart=todayStr(d7);
@@ -2525,6 +2538,7 @@ function saveSale(doPrint){
   if(!usr_require("sell")) return;
   if(!draft.items.length){ toast("Bill khaali hai.", "err"); return; }
   if(draft.method==="credit" && !draft.customerId){ toast("Credit sale ke liye customer select karein.", "err"); return; }
+  if(draft.date && draft.date>todayStr() && !confirm("Sale ki tareekh future me hai ("+draft.date+"). Phir bhi save karein?")) return;
   const editOld = draft.editSaleId ? DB.sales.find(x=>x.id===draft.editSaleId) : null;
   if(editOld && !usr_lockCheck(editOld, "sale")) return;
   draft.items=draft.items.filter(it=>(Number(it.qty)||0)>0);
@@ -2551,7 +2565,7 @@ function saveSale(doPrint){
       ctr_consumeCreditApproval();
     }
   }
-  let saleNo=nextInvoiceNo();
+  let saleNo=nextInvoiceNo(draft.date||todayStr());
   if(editOld){
     editOld.items.forEach(it=>{
       const p=prodById(it.pid); if(!p) return;
@@ -2569,13 +2583,31 @@ function saveSale(doPrint){
     paid:Math.round(paid), due:total-Math.round(paid), cashPaid:Math.round(cashPaid), method:draft.method,
     by:session?session.role:"", cashier:draft.cashier||"Shop Owner"};
   // FEFO: pehle expire hone wali batch se stock katega (ya cashier ki chuni hui batch pehle; expired kabhi nahi)
-  sale.items.forEach(it=>{
-    const p=prodById(it.pid); if(!p) return;
+  const _deducted=[];
+  for(const it of sale.items){
+    const p=prodById(it.pid); if(!p) continue;
     const used=consumeFIFO(p, it.qty, it.batchSel||"");
     it.batches=used;
     const cq=used.reduce((a,u)=>a+Number(u.qty),0);
     it.cost=cq>1e-9?Math.round(used.reduce((a,u)=>a+Number(u.qty)*Number(u.cost),0)/cq*100)/100:(Number(p.cost)||0);
-  });
+    _deducted.push({p:p, used:used});
+    /* v1.3.6: stock kata hi na ho to sale chup chaap save nahi hogi —
+       pehle Vertex ki sale save ho gayi thi aur stock kata hi nahi tha.
+       Jo kata hai wo wapas kar ke sale rok dein. */
+    if(cq<Number(it.qty)-0.01){
+      _deducted.forEach(d=>returnToBatches(d.p, d.used));
+      /* v1.3.6: edit fail ho to purani sale WAPAS — pehle wo delete +
+         tombstone ho chuki hoti thi aur agle saveDB par hamesha ke liye
+         ghayab ho jati thi. Stock dobara kaat kar record bahal karein. */
+      if(editOld){
+        editOld.items.forEach(oit=>{ const op=prodById(oit.pid); if(op) consumeFIFO(op, oit.qty, oit.batchSel||""); });
+        DB.deleted=(DB.deleted||[]).filter(d=>d.id!==editOld.id);
+        DB.sales.unshift(editOld);
+      }
+      toast("Stock nahi kat saka: "+p.name+" (sirf "+fmtNum(cq)+" kata, chahiye "+fmtNum(it.qty)+"). Sale save nahi hui — batch/expiry/warehouse check karein.", "err");
+      render(); return;
+    }
+  }
   DB.sales.unshift(sale);
   log(editOld?"Sale updated":"Sale posted", sale.no+" "+fmt(sale.total)); saveDB();
   const sid=sale.id; newDraft();
@@ -2596,8 +2628,9 @@ function editSale(id){
   draft.cashier=s.cashier||"Shop Owner";
   draft.items=s.items.map(it=>{ const p=prodById(it.pid); return {pid:it.pid, name:it.name, qty:it.qty, unit:it.unit||(p?p.unit:"pcs"), rate:it.rate}; });
   if(s.discPct>0){ draft.discMode="pct"; draft.discount=s.discPct; } else { draft.discMode="rs"; draft.discount=s.discount||0; }
-  draft.method=s.method||"cash";
-  draft.tendered=s.cashPaid||s.paid||0;
+  if(s.method==="returned"){ toast("Ye sale poori return ho chuki hai — edit nahi ho sakti.", "err"); return; }
+  draft.method=["cash","bank","split","credit"].indexOf(s.method)>=0?s.method:((Number(s.cashPaid)||0)>0?"cash":"credit");
+  draft.tendered=s.cashPaid||0;
   draft.date=s.date||todayStr();
   go("newsale");
   toast("Sale "+s.no+" edit ho rahi hai — Save par purani entry replace hogi.", "ok");
@@ -2744,7 +2777,7 @@ let invQ="", invCat="all", invLow=false, invOff=false, invPri="all";
 function vInventory(){
   const cats=["all",...catAll(),...[...new Set(DB.products.map(p=>p.category||"General"))].filter(c=>catAll().indexOf(c)<0&&c!=="General")];
   const list=DB.products.filter(p=>{
-    const q=invQ.toLowerCase();
+    const q=invQ.trim().toLowerCase();
     const okQ=!q||(p.name+" "+(p.sku||"")+" "+(p.manufacturer||"")).toLowerCase().includes(q);
     const okC=invCat==="all"||(p.category||"General")===invCat;
     const okL=!invLow||(p.active!==false&&(Number(p.stock)||0)<=(Number(p.alertQty)||0));
@@ -2780,7 +2813,7 @@ function openProduct(id){
   const p=id?prodById(id):{name:"",sku:"",barcode:"",category:"General",manufacturer:"",unit:"bag",cost:0,price:0,stock:0,alertQty:5,batchNo:"",mfg:"",exp:"",notes:"",active:true};
   if(!p.sku) p.sku="SKU-"+Math.floor(100000+Math.random()*900000);
   ensureBatches(p);
-  const ob=id?(p.batches[0]||null):null;
+  const ob=id?((p.batches||[]).find(b=>(b.ref||"")==="opening balance")||null):null;
   const obLabel=ob?((ob.ref||"")==="opening balance"?"Opening Stock":("Oldest Batch"+(ob.ref?" ("+ob.ref+")":""))):"";
   openModal(id?"Edit Product":"Add New Product",
   `<div class="grid2">
@@ -2803,7 +2836,7 @@ function openProduct(id){
   <div class="mt grid2"><div><label>Notes</label><textarea id="f-notes" rows="2">${esc(p.notes)}</textarea></div><div style="display:flex;align-items:flex-end"><label><input type="checkbox" id="f-active" ${p.active===false?"":"checked"}> Active (sale me dikhe)</label></div></div>
   ${id?'<div class="mt"><label>Stock Batches — FEFO (pehle expire hone wali batch pehle bikegi)</label><div class="card" style="padding:8px 12px;margin-top:4px">'+fifoBatchesLine(p)+'</div></div>':""}
   ${ob?'<div class="mt"><label>'+esc(obLabel)+' Edit — ghalti ho to yahan theek karein</label><div class="grid3"><div><label>Qty ('+esc(p.unit||"")+')</label><input id="f-openqty" type="number" min="0" step="any" value="'+fmtNum(ob.qty)+'"></div><div><label>Cost (Rs)</label><input id="f-opencost" type="number" min="0" step="any" value="'+(Number(ob.cost)||0)+'"></div><div><label>Batch Expiry</label><input id="f-openexp" type="date" value="'+(ob.expiry||"")+'"></div></div><p class="small muted" style="margin-top:4px">Qty barhane/ghatane par stock khud adjust ho jayega. Linked purchase bhi sync hogi.</p></div>':""}`,
-  `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>':"")+'<button class="btn btn-green" onclick="saveProduct('${id||""}')">Save Product</button>`);
+  `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-green" onclick="saveProduct('${id||""}')">Save Product</button>`);
 }
 function saveProduct(id){
   if(typeof License!=="undefined" && !License.requireBilling()) return;
@@ -2819,22 +2852,38 @@ function saveProduct(id){
   if(id){ const _p=prodById(id); const _oldName=_p?_p.name:"";
     if(_p && normName(name)!==normName(_oldName)){ const _dup2=findSimilarProduct(name, id);
       if(_dup2 && !confirm("Ye naam maujooda product se milta hai: "+_dup2.name+" — phir bhi rename karein?")) return; }
-    Object.assign(_p, data); _p.ts=Date.now(); ensureBatches(_p);
-    /* sab se purani batch edit (opening stock) + linked purchase sync */
-    const ob2=_p.batches[0];
+    /* v1.3.6: unit change stock/batches ko reinterpret kar deta hai — warn. */
+    if(_p && data.unit!==_p.unit && ((Number(_p.stock)||0)>0||(_p.batches||[]).some(b=>(Number(b.qty)||0)>0))
+      && !confirm("⚠ Unit "+_p.unit+" se "+data.unit+" ho jayegi. Maujooda stock aur batches ki qty isi nayi unit me samjhi jayegi. Continue?")) return;
+    ensureBatches(_p);
+    /* opening batch edit sirf asal opening balance batch par — batches[0]
+       zero-qty dead batch ya purchase/transfer batch ho sakta hai. */
+    const ob2=(_p.batches||[]).find(b=>(b.ref||"")==="opening balance")||null;
     if(ob2){
       const oq=document.getElementById("f-openqty"), oc=document.getElementById("f-opencost");
       if(oq&&oc){
         const nq=Math.round(Math.max(0,Number(oq.value)||0)*100)/100, nc=Math.round((Number(oc.value)||0)*100)/100;
         const oldQ=Number(ob2.qty)||0, d=Math.round((nq-oldQ)*100)/100;
         if((Number(_p.stock)+d)<-1e-9){ toast("Stock negative nahi ho sakta.", "err"); return; }
+        /* v1.3.6 owner rule: opening edit se stock kul IN (opening+purchase)
+           se zyada ho jaye to warning + confirm, chup chaap nahi. */
+        if(d>1e-9){
+          const _inB=stockAudit(_p).purchaseIn, _newStock=Math.round(((Number(_p.stock)||0)+d)*100)/100;
+          if(_newStock>_inB+0.01 && !confirm("⚠ Stock purchase/opening se zyada ho jayega.\n\n"+name+": kul maal aya "+fmtNum(_inB)+" "+(_p.unit||"")+" hai, stock "+fmtNum(_newStock)+" ho jayega.\n\nStock purchase se zyada nahi hona chahiye. Opening waqai ghalat likhi thi to OK karein, warna Cancel karein.")) return;
+        }
         if(Math.abs(d)>1e-9){
-          ob2.qty=nq; syncStockFromBatches(_p);
+          ob2.qty=nq;
+          /* opening correction hai — origQty bhi utna hi badle taake audit
+             ka IN asal opening dikhaye. */
+          ob2.origQty=Math.max(0,Math.round(((Number(ob2.origQty!=null?ob2.origQty:oldQ)||0)+d)*100)/100);
+          syncStockFromBatches(_p);
           const link=findBatchPurchase(ob2.id);
           if(link){
             const bi=(link.it.batchIds||[]).find(x=>x.bid===ob2.id);
             if(bi) bi.qty=Math.round(((Number(bi.qty)||0)+d)*100)/100;
-            link.it.recQty=Math.round(((Number(link.it.recQty)||0)+d)*100)/100;
+            /* recQty ordered minus returned se zyada kabhi nahi */
+            link.it.recQty=Math.min(Math.max(0,(Number(link.it.qty)||0)-(Number(link.it.returnedQty)||0)),
+              Math.round(((Number(link.it.recQty)||0)+d)*100)/100);
             link.o.status=link.o.items.every(x=>(Number(x.recQty)||0)>=(Number(x.qty)||0)-1e-9)?"received":"partial";
           }
           log("Opening stock adjusted", name+" "+fmtNum(oldQ)+" → "+fmtNum(nq));
@@ -2844,6 +2893,9 @@ function saveProduct(id){
         syncStockFromBatches(_p); /* M-M7: cost/expiry badle to stock/cost dobara — sirf qty branch me nahi */
       }
     }
+    /* v1.3.6: tamam guards/confirms ke BAAD mutate karein — pehle Cancel
+       dabane par bhi naam/price badal jata tha aur agle saveDB par persist. */
+    Object.assign(_p, data); _p.ts=Date.now();
     log("Product updated", name);
     /* A: naam badla ho to entry items ka snapshot bhi naya naam — sirf naam, qty/rate/cost/amount nahi. No-op save kuch nahi badalta (case-only rename bhi cascade karta hai). */
     if(_oldName && _oldName!==name) cascadeProductName(id, name); }
@@ -2863,6 +2915,9 @@ function mergeProducts(srcId, tgtId, newName){
   if(!src||!tgt) return {ok:false, msg:"Product nahi mila."};
   if(src.id===tgt.id) return {ok:false, msg:"Source aur target aik hi product nahi ho sakte."};
   if((src.unit||"")!==(tgt.unit||"")) return {ok:false, msg:"Units alag hain ("+(src.unit||"\u2014")+" vs "+(tgt.unit||"\u2014")+") \u2014 merge nahi ho sakta."};
+  const _nn=(newName||"").trim();
+  if(_nn){ const _coll=DB.products.find(x=>x.id!==src.id&&x.id!==tgt.id&&(normName(x.name)===normName(_nn)||((x.aliases||[]).some(a=>normName(a)===normName(_nn)))));
+    if(_coll) return {ok:false, msg:"Ye naam pehle se aik aur product ka hai: "+_coll.name+" — doosra naam chunein."}; }
   const moved=(src.batches||[]).map(b=>({...b}));
   tgt.batches=(tgt.batches||[]).concat(moved);
   const als=new Set(tgt.aliases||[]);
@@ -2874,10 +2929,14 @@ function mergeProducts(srcId, tgtId, newName){
   tgt.aliases=[...als];
   if(nn) tgt.name=nn;
   let saleN=0, purN=0, holdN=0, parkN=0;
-  DB.sales.forEach(s=>{ (s.items||[]).forEach(it=>{ if(it.pid===src.id){ it.pid=tgt.id; it.name=tgt.name; saleN++; } }); });
-  DB.purchases.forEach(o=>{ (o.items||[]).forEach(it=>{ if(it.pid===src.id||normName(it.name)===normName(src.name)){ it.pid=tgt.id; it.name=tgt.name; purN++; } }); });
-  DB.holds.forEach(h=>{ (h.items||[]).forEach(it=>{ if(it.pid===src.id){ it.pid=tgt.id; it.name=tgt.name; holdN++; } }); });
-  DB.parked.forEach(pk=>{ (pk.items||[]).forEach(it=>{ if(it.pid===src.id){ it.pid=tgt.id; it.name=tgt.name; parkN++; } }); });
+  const _now=Date.now();
+  /* v1.3.6: repointed records ka ts bump lazmi — warna sync merge purani
+     copy se pid wapas tombstoned source par le jata hai. */
+  DB.sales.forEach(s=>{ let ch=false; (s.items||[]).forEach(it=>{ if(it.pid===src.id){ it.pid=tgt.id; it.name=tgt.name; saleN++; ch=true; } }); if(ch) s.ts=_now; });
+  DB.purchases.forEach(o=>{ let ch=false; (o.items||[]).forEach(it=>{ if(it.pid===src.id||normName(it.name)===normName(src.name)){ it.pid=tgt.id; it.name=tgt.name; purN++; ch=true; } }); if(ch) o.ts=_now; });
+  DB.holds.forEach(h=>{ let ch=false; (h.items||[]).forEach(it=>{ if(it.pid===src.id){ it.pid=tgt.id; it.name=tgt.name; holdN++; ch=true; } }); if(ch) h.ts=_now; });
+  DB.parked.forEach(pk=>{ let ch=false; (pk.items||[]).forEach(it=>{ if(it.pid===src.id){ it.pid=tgt.id; it.name=tgt.name; parkN++; ch=true; } }); if(ch) pk.ts=_now; });
+  (DB.stockTransfers||[]).forEach(t=>{ if(t.productId===src.id){ t.productId=tgt.id; t.productName=tgt.name; t.ts=_now; } });
   /* A: merge ne target ka naam badla ho to target ki purani entries ka snapshot bhi naya naam. */
   if(normName(_oldTgtName)!==normName(tgt.name)) cascadeProductName(tgt.id, tgt.name);
   syncStockFromBatches(tgt);
@@ -3008,15 +3067,20 @@ function importProductsFile(input){
       const head=rows[0].map(h=>String(h).trim().toLowerCase());
       const idx=n=>head.indexOf(n);
       if(idx("name")<0){ toast("CSV me 'name' column nahi mili.", "err"); return; }
-      const seen=new Set(DB.products.map(p=>(p.name||"").toLowerCase()));
-      const seenSku=new Set(DB.products.map(p=>(p.sku||"").toLowerCase()).filter(Boolean));
+      /* v1.3.6: replace mode me seen khaali se shuru — pehle maujooda naam
+         skip ho jate thay aur replace par tamam purani products delete ho
+         kar sirf nayi rows reh jati theen. */
+      const _repEl=document.getElementById("imp-replace");
+      const _replace=_repEl&&_repEl.checked;
+      const seen=new Set(_replace?[]:DB.products.map(p=>normName(p.name)));
+      const seenSku=new Set(_replace?[]:DB.products.map(p=>(p.sku||"").toLowerCase()).filter(Boolean));
       const fix={"pesticides":"Pesticide","weedicides":"Weedicide","fertilizers":"Fertilizer","seeds":"Seed"};
       importRows=[]; let skipped=0;
       for(let i=1;i<rows.length;i++){
         const c=rows[i], val=n=>{ const j=idx(n); return j>=0?String(c[j]||"").trim():""; };
         const name=val("name");
-        if(!name||seen.has(name.toLowerCase())){ skipped++; continue; }
-        seen.add(name.toLowerCase());
+        if(!name||seen.has(normName(name))){ skipped++; continue; }
+        seen.add(normName(name));
         const sku=val("sku");
         if(sku&&seenSku.has(sku.toLowerCase())){ skipped++; continue; }
         if(sku) seenSku.add(sku.toLowerCase());
@@ -3025,10 +3089,15 @@ function importProductsFile(input){
         const std=catAll().find(x=>x.toLowerCase()===cat.toLowerCase());
         const num=n=>{ const v=parseFloat(val(n)); return isNaN(v)?0:v; };
         const aq=val("alertqty");
+        const _units=["bag","sack","cane","bottle","packet","piece","kg","gm","g","litre","ml"];
+        const _unit=val("unit").toLowerCase();
+        const _exp=val("exp"), _mfg=val("mfg");
         importRows.push({name:name, sku:sku||("SKU-"+Math.floor(100000+Math.random()*900000)),
           barcode:val("barcode"), category:std||cat||"General", manufacturer:val("manufacturer"),
-          unit:val("unit")||"piece", cost:num("cost"), price:num("price"), stock:num("stock"),
-          alertQty:aq!==""?num("alertqty"):5, batchNo:val("batchno"), mfg:val("mfg"), exp:val("exp"), notes:val("notes")});
+          unit:_units.indexOf(_unit)>=0?_unit:"piece",
+          cost:Math.max(0,num("cost")), price:Math.max(0,num("price")), stock:Math.max(0,num("stock")),
+          alertQty:aq!==""?Math.max(0,num("alertqty")):5, batchNo:val("batchno"),
+          mfg:/^\d{4}-\d{2}-\d{2}$/.test(_mfg)?_mfg:"", exp:/^\d{4}-\d{2}-\d{2}$/.test(_exp)?_exp:"", notes:val("notes")});
       }
       const pv=document.getElementById("imp-preview"), cf=document.getElementById("imp-confirm");
       if(!importRows.length){ pv.innerHTML='<p class="small" style="color:var(--red)">Koi nayi product nahi mili.'+(skipped?" "+skipped+" rows skip (duplicate/khaali).":"")+"</p>"; cf.disabled=true; return; }
@@ -3054,7 +3123,7 @@ function doImportProducts(){
     DB.products=[];
   }
   importRows.forEach(p=>{
-    const np=Object.assign({id:uid("prd"), active:true}, p);
+    const np=Object.assign({id:uid("prd"), active:true, ts:Date.now()}, p);
     /* v1.3.5: import par opening batch lazmi — warna stock hote hue bhi
        sellable qty 0 rehti thi aur product bik hi nahi sakta tha. */
     if((Number(np.stock)||0)>0 && !(np.batches&&np.batches.length))
@@ -3081,7 +3150,7 @@ function viewProduct(id){
   '<div class="stat green"><div class="lbl">Margin</div><div class="val">'+fmt((Number(p.price)||0)-(Number(p.cost)||0))+'</div></div></div>'+
   '<p class="mb small"><b>Stock by warehouse:</b> '+wh_stockPerWarehouseText(p)+'</p>'+
   (p.batchNo||p.mfg||p.exp?'<p class="mb small"><b>Batch:</b> '+esc(p.batchNo||"—")+' &nbsp; <b>MFG:</b> '+esc(p.mfg||"—")+' &nbsp; <b>Expiry:</b> '+esc(p.exp||"—")+'</p>':"")+
-  (p.batches&&p.batches.length?'<h3>Batches (har purchase ka alag batch)</h3><table class="tbl"><tr><th>Batch No</th><th class="num">Qty</th><th>Warehouse</th><th class="num">Cost</th><th>Date</th><th>Ref</th><th>MFG</th><th>Expiry</th></tr>'+p.batches.map(b=>'<tr><td>'+esc(b.batchNo||"—")+'</td><td class="num">'+fmtNum(b.qty)+'</td><td>'+esc(wh_warehouseName(b.warehouseId))+'</td><td class="num">'+fmt(b.cost)+'</td><td>'+fmtDate(b.date)+'</td><td>'+esc(b.ref||"")+'</td><td>'+esc(b.mfg||"—")+'</td><td>'+esc(b.expiry||"—")+wh_expiryBadge(b)+'</td></tr>').join("")+'</table>':"")+
+  (p.batches&&p.batches.some(b=>(Number(b.qty)||0)>1e-9)?'<h3>Batches (har purchase ka alag batch)</h3><table class="tbl"><tr><th>Batch No</th><th class="num">Qty</th><th>Warehouse</th><th class="num">Cost</th><th>Date</th><th>Ref</th><th>MFG</th><th>Expiry</th></tr>'+p.batches.filter(b=>(Number(b.qty)||0)>1e-9).map(b=>'<tr><td>'+esc(b.batchNo||"—")+'</td><td class="num">'+fmtNum(b.qty)+'</td><td>'+esc(wh_warehouseName(b.warehouseId))+'</td><td class="num">'+fmt(b.cost)+'</td><td>'+fmtDate(b.date)+'</td><td>'+esc(b.ref||"")+'</td><td>'+esc(b.mfg||"—")+'</td><td>'+esc(b.expiry||"—")+wh_expiryBadge(b)+'</td></tr>').join("")+'</table>':"")+
   '<h3>Stock Movement (recent)</h3>'+(rows?'<table class="tbl"><tr><th>Date</th><th>Detail</th><th class="num">Out</th><th class="num">In</th></tr>'+rows+'</table>':'<p class="small">No movement yet.</p>'),
   '<button class="btn btn-ghost" onclick="closeModal()">Close</button>');
 }
@@ -3104,8 +3173,23 @@ function doAdjust(id){
   const r=document.getElementById("adj-reason").value;
   ensureBatches(p);
   const cur=Math.round((Number(p.stock)||0)*100)/100;
+  /* v1.3.6 owner rule: stock purchase/opening se zyada nahi hona chahiye.
+     Adjustment se stock kul IN se upar jaye to pehle warning + confirm —
+     physical count ki asal correction ho to owner confirm kar sakta hai,
+     lekin chup chaap kabhi nahi. */
+  if(q>cur+1e-9){
+    const _in=stockAudit(p).purchaseIn;
+    if(q>_in+0.01 && !confirm("⚠ Stock purchase/opening se zyada ho jayega.\n\n"+p.name+": kul maal aya "+fmtNum(_in)+" "+(p.unit||"")+" hai, aap stock "+fmtNum(q)+" kar rahe hain.\n\nStock purchase se zyada nahi hona chahiye. Physical count waqai itna hai to OK karein, warna Cancel karein.")) return;
+  }
   if(q>cur+1e-9) addBatch(p, q-cur, Number(p.cost)||0, "adjustment: "+r);
-  else if(q<cur-1e-9){ wh_consumeFEFO(p, cur-q, "", {includeExpired:true}); p.adjustOut=Math.round(((Number(p.adjustOut)||0)+(cur-q))*100)/100; } // write-down record karein taake Stock Audit false discrepancy na dikhaye
+  else if(q<cur-1e-9){
+    wh_consumeFEFO(p, cur-q, "", {includeExpired:true, includeInactive:true});
+    /* v1.3.6: adjustment waqai apply hua ho tab hi record karein — pehle
+       nakam adjustment par bhi adjustOut barh jata tha aur stock waisa hi
+       rehta tha (Vertex 2→0 do dafa, stock phir bhi 2). */
+    if(Math.abs((Number(p.stock)||0)-q)>0.01){ toast("Stock adjust nahi ho saka — stock ab bhi "+fmtNum(p.stock)+" hai. Dobara try karein.", "err"); render(); return; }
+    p.adjustOut=Math.round(((Number(p.adjustOut)||0)+(cur-q))*100)/100;
+  }
   log("Stock adjusted", p.name+": "+cur+" \u2192 "+p.stock+" ("+r+")");
   saveDB(); closeModal(); render(); toast("Stock updated.", "ok");
 }
@@ -3278,7 +3362,7 @@ let purDraft=null;
 let purQ="";
 function purSearch(el){ const pos=el.selectionStart; purQ=el.value; render(); keepSearchFocus("pur-search", pos); }
 function vPurchases(){
-  const q=(purQ||"").toLowerCase();
+  const q=(purQ||"").trim().toLowerCase();
   const rows=DB.purchases.slice().sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.ts||0)-(a.ts||0)))
     .filter(o=>!q||(o.supplier||"").toLowerCase().includes(q)||(o.invoiceRef||"").toLowerCase().includes(q)||(o.items||[]).some(it=>(it.name||"").toLowerCase().includes(q)));
   return '<div class="card"><div class="toolbar">'+(isAdmin()?'<button class="btn btn-green" onclick="openPurchase()">+ New Purchase</button>':"")+'<input class="grow pur-search" id="pur-search" placeholder="Search supplier / invoice / product..." value="'+esc(purQ)+'" oninput="purSearch(this)" autocomplete="off"></div>'+
@@ -3336,22 +3420,32 @@ function delPurchase(id){
   const rec=o.items.reduce((a,it)=>a+(Number(it.recQty)||0),0);
   if(!confirm("Purchase delete karein?"+(rec>0&&!o.noStockAdd?"\n\nReceived stock ("+fmtNum(rec)+" units) stock se wapas minus ho jayega!":""))) return;
   if(rec>0&&!o.noStockAdd){
-    const findP=it=>DB.products.find(x=>(x.name||"").toLowerCase()===(it.name||"").toLowerCase());
+    const findPurchProd=it=>(it.pid&&prodById(it.pid))||findP(it.name);
     let canReverse=true;
+    /* v1.3.6: aggregate check — aik hi product/batch par kai items hon to
+       kul qty check ho, warna stock negative/chup chaap kat jata tha. */
+    const needBatch={}, needProd={};
     o.items.forEach(it=>{
-      const p=findP(it); if(!p){ canReverse=false; return; }
+      const p=findPurchProd(it); if(!p){ canReverse=false; return; }
       ensureBatches(p);
-      (it.batchIds||[]).forEach(bi=>{
-        const b=p.batches.find(x=>x.id===bi.bid);
-        if(!b||(Number(b.qty)||0)<(Number(bi.qty)||0)-1e-9) canReverse=false;
-      });
-      if(!(it.batchIds&&it.batchIds.length)){
-        if((Number(p.stock)||0)<(Number(it.recQty)||0)-1e-9) canReverse=false;
+      if(it.batchIds&&it.batchIds.length){
+        it.batchIds.forEach(bi=>{ needBatch[bi.bid]=(needBatch[bi.bid]||0)+(Number(bi.qty)||0); });
+      }else{
+        needProd[p.id]=(needProd[p.id]||0)+(Number(it.recQty)||0);
       }
+    });
+    Object.keys(needBatch).forEach(bid=>{
+      let found=null;
+      DB.products.forEach(p=>(p.batches||[]).forEach(b=>{ if(b.id===bid) found=b; }));
+      if(!found||(Number(found.qty)||0)<needBatch[bid]-1e-9) canReverse=false;
+    });
+    Object.keys(needProd).forEach(pid=>{
+      const p=prodById(pid);
+      if(!p||(Number(p.stock)||0)<needProd[pid]-1e-9) canReverse=false;
     });
     if(!canReverse){ toast("Is purchase ka kuch maal bik chuka hai — pehle related sales delete/edit karein, phir purchase delete karein.", "err"); return; }
     o.items.forEach(it=>{
-      const p=findP(it); if(!p) return;
+      const p=findPurchProd(it); if(!p) return;
       ensureBatches(p);
       (it.batchIds||[]).forEach(bi=>{
         const b=p.batches.find(x=>x.id===bi.bid);
@@ -3361,7 +3455,8 @@ function delPurchase(id){
         let rem=Number(it.recQty)||0;
         for(const b of p.batches){ if(rem<=1e-9) break; const take=Math.min(Number(b.qty)||0, rem); b.qty=Math.round((b.qty-take)*100)/100; rem=Math.round((rem-take)*100)/100; }
       }
-      p.batches=p.batches.filter(b=>(Number(b.qty)||0)>1e-9);
+      /* v1.3.6: zero-qty batch rakhein — delete karne se sync merge purani
+         qty wali batch wapas le aata hai (stock resurrect). */
       syncStockFromBatches(p);
     });
     log("Purchase deleted (stock reversed)", o.supplier+" "+fmt(o.total));
@@ -3410,8 +3505,8 @@ function savePurchase(){
   if(!purDraft.items.length){ toast("Koi item add karein.", "err"); return; }
   // supplier ka data save/update karo (naam se dhoond kar)
   (function(){
-    const nm=sup.trim(), ph=g("po-phone");
-    let s=DB.suppliers.find(x=>(x.name||"").toLowerCase()===nm.toLowerCase());
+    const nm=sup.trim().replace(/\s+/g," "), ph=g("po-phone");
+    let s=DB.suppliers.find(x=>normName(x.name)===normName(nm));
     if(!s){ DB.suppliers.push({id:uid("sup"), name:nm, phone:ph, address:"", notes:"", ts:Date.now()}); }
     else if(ph && ph!==s.phone){ s.phone=ph; s.ts=Date.now(); }
   })();
@@ -3433,7 +3528,10 @@ function savePurchase(){
       log("Purchase updated", sup+" "+fmt(total));
     }else if(o){
       const newTotal=(Number(o.goodsTotal)||0)+(Number(o.landed)||0);
-      const newAdv=Math.min(newTotal, Math.round(Number(g("po-advance"))||0));
+      /* v1.3.6: advance total par cap NAHI — return ke baad advance total se
+         zyada hota hai (supplier ke paas shop ka paisa); cap karne se edit
+         save par advance ghayab ho jata tha aur cash phantom barh jata tha. */
+      const newAdv=Math.max(0, Math.round(Number(g("po-advance"))||0));
       Object.assign(o,{date:pdate, supplier:sup, phone:g("po-phone"), invoiceRef:g("po-invref"),
         driver:{name:g("po-driver"), phone:g("po-dphone"), vehicle:g("po-vehicle")},
         total:newTotal, advance:newAdv, advMethod:advMethod, balance:newTotal-newAdv});
@@ -3457,7 +3555,7 @@ function savePurchase(){
         log("Purchase recorded (stock already in inventory)", sup+" "+fmt(total));
       }else{
         applyPurchaseStock(o, ()=>Infinity);
-        o.status="received";
+        o.status=o.items.every(it=>(Number(it.recQty)||0)>=(Number(it.qty)||0)-(Number(it.returnedQty)||0)-1e-9)?"received":"partial";
         log("Purchase received", sup+" "+fmt(total));
       }
       saveDB(); closeModal(); render(); toast("Purchase saved — stock inventory me add ho gaya.", "ok");
@@ -3501,7 +3599,7 @@ function receivePurchase(id){
   '<p class="mb small">Jitna maal receive hua uski qty likhein. Baqi baad me receive ho sakta hai.</p>'+
   '<p class="mb"><label>Receive into warehouse</label><select id="rc-wh">'+wh_warehouseOptionsHTML("wh-shop")+'</select></p>'+
   '<table class="tbl"><tr><th>Item</th><th class="num">Ordered</th><th class="num">Already In</th><th class="num">Receive Now</th></tr>'+
-  o.items.map((it,i)=>{const rec=Number(it.recQty)||0; const rem=Math.max(0,Math.round(((Number(it.qty)||0)-rec)*100)/100);
+  o.items.map((it,i)=>{const rec=Number(it.recQty)||0; const rem=Math.max(0,Math.round(((Number(it.qty)||0)-(Number(it.returnedQty)||0)-rec)*100)/100);
     return '<tr><td>'+esc(it.name)+'</td><td class="num">'+fmtNum(it.qty)+'</td><td class="num">'+fmtNum(rec)+'</td>'+
     '<td><input id="rc-'+i+'" type="number" min="0" max="'+rem+'" step="any" value="'+rem+'" style="width:90px"></td></tr>';}).join("")+'</table>',
   '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button><button class="btn btn-green" onclick="doReceive(this.dataset.id)" data-id="'+id+'">Receive Stock</button>');
@@ -3512,7 +3610,7 @@ function ensureBatches(p){
     const q=Math.round((Number(p.stock)||0)*100)/100;
     /* Product-level batch info carry karein (mfg/exp/batchNo) taake batch
        aur product-level fields drift na karein. */
-    p.batches = q>0 ? [{id:uid("bt"), qty:q, cost:Math.round((Number(p.cost)||0)*100)/100, date:todayStr(), ref:"opening balance", expiry:p.exp||"", batchNo:p.batchNo||"", mfg:p.mfg||"", warehouseId:"wh-shop"}] : [];
+    p.batches = q>0 ? [{id:uid("bt"), qty:q, origQty:q, cost:Math.round((Number(p.cost)||0)*100)/100, date:todayStr(), ref:"opening balance", expiry:p.exp||"", batchNo:p.batchNo||"", mfg:p.mfg||"", warehouseId:"wh-shop"}] : [];
   }
   return p.batches;
 }
@@ -3573,7 +3671,9 @@ function returnToBatches(p, used){
 function fifoBatchesLine(p){
   ensureBatches(p);
   if(!p.batches.length) return '<span class="small">koi batch nahi</span>';
-  return p.batches.map((b,i)=>'<div class="small">Batch '+(i+1)+': <b>'+fmtNum(b.qty)+'</b> '+esc(p.unit||"")+' @ '+fmt(b.cost)+' <span style="opacity:.65">'+esc(b.date||"")+(b.ref?' \u2022 '+esc(b.ref):"")+(b.expiry?' \u2022 Exp: '+esc(b.expiry):"")+' \u2022 '+esc(wh_warehouseName(b.warehouseId))+'</span>'+wh_expiryBadge(b)+'</div>').join("");
+  const _vis=p.batches.filter(b=>(Number(b.qty)||0)>1e-9);
+  if(!_vis.length) return '<span class="small">koi batch nahi</span>';
+  return _vis.map((b,i)=>'<div class="small">Batch '+(i+1)+': <b>'+fmtNum(b.qty)+'</b> '+esc(p.unit||"")+' @ '+fmt(b.cost)+' <span style="opacity:.65">'+esc(b.date||"")+(b.ref?' \u2022 '+esc(b.ref):"")+(b.expiry?' \u2022 Exp: '+esc(b.expiry):"")+' \u2022 '+esc(wh_warehouseName(b.warehouseId))+'</span>'+wh_expiryBadge(b)+'</div>').join("");
 }
 function normName(s){ return (s||"").trim().replace(/\s+/g," ").toLowerCase(); }
 /* Village entry normalisation: sirf trim + andar ke extra spaces — koi
@@ -3592,10 +3692,11 @@ function applyPurchaseStock(o, qtyFor, warehouseId){
   let any=false;
   o.items.forEach((it,i)=>{
     const rec=Number(it.recQty)||0;
-    const rem=Math.max(0,(Number(it.qty)||0)-rec);
+    /* v1.3.6: return kiya hua maal dobara receive nahi ho sakta — warna
+       stock free me wapas aa jata tha aur supplier ko dena bhi nahi barhta tha. */
+    const rem=Math.max(0,(Number(it.qty)||0)-(Number(it.returnedQty)||0)-rec);
     const q=Math.min(rem, Math.max(0, Number(qtyFor(i))||0));
     if(q<=0) return;
-    any=true;
     const effCost=gt>0? Math.round(it.cost*(1+(o.landed||0)/gt)*100)/100 : it.cost;
     const bref="purchase "+(o.supplier||"")+(o.invoiceRef?" ("+o.invoiceRef+")":"");
     let p=(it.pid&&prodById(it.pid))||DB.products.find(x=>normName(x.name)===normName(it.name));
@@ -3607,6 +3708,8 @@ function applyPurchaseStock(o, qtyFor, warehouseId){
       if(nb) it.batchIds=(it.batchIds||[]).concat([{bid:nb.id, qty:q}]); }
     else{ const np={id:uid("prd"), ts:Date.now(), name:it.name, sku:"SKU-"+Math.floor(100000+Math.random()*900000), category:"General", manufacturer:o.supplier||"", unit:it.unit, cost:effCost, price:effCost, stock:0, batches:[], alertQty:5, priority:"medium", companyId:"", batchNo:"", mfg:"", exp:"", notes:"From purchase "+fmtDate(o.date)}; DB.products.unshift(np); const nb=addBatch(np, q, effCost, bref, o.date||todayStr(), {batchNo:it.batchNo||"", mfg:it.mfg||"", expiry:it.exp||"", warehouseId:warehouseId||"wh-shop"}); if(nb) it.batchIds=[{bid:nb.id, qty:q}]; }
     it.recQty=Math.round((rec+q)*100)/100;
+    any=true; /* v1.3.6: any sirf waqai receive honay par — unit mismatch par
+       pehle any=true ho jata tha aur purchase received lock ho jati thi. */
   });
   return any;
 }
@@ -3616,7 +3719,7 @@ function doReceive(id){
   const o=DB.purchases.find(x=>x.id===id); if(!o) return;
   const whEl=document.getElementById("rc-wh"); const any=applyPurchaseStock(o, i=>{ const el=document.getElementById("rc-"+i); return el?el.value:0; }, whEl?whEl.value:"wh-shop");
   if(!any){ toast("Koi qty receive nahi hui.", "err"); return; }
-  o.status=o.items.every(it=>(Number(it.recQty)||0)>=(Number(it.qty)||0)-1e-9)?"received":"partial";
+  o.status=o.items.every(it=>(Number(it.recQty)||0)>=(Number(it.qty)||0)-(Number(it.returnedQty)||0)-1e-9)?"received":"partial";
   o.ts=Date.now();
   log("Purchase received", o.supplier+" "+fmt(o.total)+" ("+o.status+")"); saveDB(); closeModal(); render(); toast("Stock updated.", "ok");
 }
@@ -3669,7 +3772,7 @@ function doPurchaseReturn(id){
       rem=Math.round((rem-take)*100)/100;
     });
     it.batchIds=(it.batchIds||[]).filter(bi=>(Number(bi.qty)||0)>1e-9);
-    p.batches=p.batches.filter(b=>(Number(b.qty)||0)>1e-9);
+    /* v1.3.6: zero-qty batch rakhein (sync resurrection rokne ke liye). */
     syncStockFromBatches(p);
     /* M-M5: return EFFECTIVE (landed) cost par — raw cost par nahi. */
     const _gt=o.goodsTotal||o.items.reduce((a,x)=>a+(x.amount||x.qty*x.cost),0);
@@ -3677,6 +3780,7 @@ function doPurchaseReturn(id){
     const amt=Math.round(rq*_effCost);
     const rawAmt=Math.round(rq*(Number(it.cost)||0));
     it.recQty=Math.round(((Number(it.recQty)||0)-rq)*100)/100;
+    it.returnedQty=Math.round(((Number(it.returnedQty)||0)+rq)*100)/100;
     /* it.amount raw cost par rehta hai (save-time semantics) — eff cost
        likhne se doosri return par cost dobara inflate hoti thi. */
     it.amount=Math.round(Number(it.recQty)*(Number(it.cost)||0));
@@ -3689,7 +3793,7 @@ function doPurchaseReturn(id){
   /* advance cap NAHI: zyada diya paisa supplier advance (negative balance)
      hai, ghayab nahi hona chahiye. */
   o.balance=Math.round(((Number(o.total)||0)-(Number(o.advance)||0))*100)/100;
-  o.status=o.items.every(it=>(Number(it.recQty)||0)<=1e-9)?"returned":(o.items.every(it=>(Number(it.recQty)||0)>=(Number(it.qty)||0)-1e-9)?"received":"partial");
+  o.status=o.items.every(it=>(Number(it.recQty)||0)<=1e-9)?"returned":(o.items.every(it=>(Number(it.recQty)||0)>=(Number(it.qty)||0)-(Number(it.returnedQty)||0)-1e-9)?"received":"partial");
   o.ts=Date.now();
   log("Purchase return", o.supplier+" -"+fmt(totalReturned)+" | "+reasons.join(", "));
   saveDB(); closeModal(); render(); toast("Purchase return ho gaya: -"+fmt(totalReturned), "ok");
@@ -3741,7 +3845,7 @@ function doAdjustReceived(id){
   /* pehle validate */
   for(let i=0;i<o.items.length;i++){
     const it=o.items[i], nq=news[i], oq=Number(it.recQty)||0, d=Math.round((nq-oq)*100)/100;
-    if(nq>(Number(it.qty)||0)+1e-9){ toast("Received ordered se zyada nahi ho sakta: "+it.name, "err"); return; }
+    if(nq>(Number(it.qty)||0)-(Number(it.returnedQty)||0)+1e-9){ toast("Received ordered minus returned se zyada nahi ho sakta: "+it.name, "err"); return; }
     if(d<-1e-9){
       const p=findP(it.name);
       if(!p){ toast("Product nahi mila: "+it.name, "err"); return; }
@@ -3774,7 +3878,7 @@ function doAdjustReceived(id){
         rem=Math.round((rem-take)*100)/100;
       });
       it.batchIds=(it.batchIds||[]).filter(bi=>(Number(bi.qty)||0)>1e-9);
-      p.batches=p.batches.filter(b=>(Number(b.qty)||0)>1e-9);
+      /* v1.3.6: zero-qty batch rakhein (sync resurrection rokne ke liye). */
       syncStockFromBatches(p);
     }
     it.recQty=nq;
@@ -3787,7 +3891,7 @@ function doAdjustReceived(id){
 /* ---------------- accounts (khata) ---------------- */
 let accQ="";
 function vAccounts(){
-  const list=ux_accFiltered(DB.customers.filter(c=>!accQ || (c.name+" "+(c.phone||"")+" "+(c.village||"")).toLowerCase().includes(accQ.toLowerCase())));
+  const list=ux_accFiltered(DB.customers.filter(c=>!accQ || (c.name+" "+(c.phone||"")+" "+(c.village||"")).toLowerCase().includes(accQ.trim().toLowerCase())));
   const totOut=list.reduce((a,c)=>{const b=custBalance(c); return a+(b>0?b:0);},0);
   const totAdv=list.reduce((a,c)=>{const b=custBalance(c); return a+(b<0?-b:0);},0);
   return `<div class="grid3 mb">
@@ -3813,7 +3917,7 @@ function delAccount(id){
   if(b!==0){ toast("Balance "+fmt(Math.abs(b))+(b>0?" due hai":" advance hai")+" — pehle clear karein, phir delete karein.", "err"); return; }
   const used=DB.sales.some(s=>s.customerId===id)||DB.payments.some(p=>p.accountId===id)
     ||DB.holds.some(h=>h.customerId===id)
-    ||(DB.journals||[]).some(j=>j.fromId===id||j.toId===id)
+    ||(DB.journals||[]).some(j=>j.fromAccountId===id||j.toAccountId===id)
     ||(DB.cheques||[]).some(ch=>ch.partyId===id);
   if(used){ toast("Is account ki sale/payment history hai — delete nahi ho sakta.", "err"); return; }
   if(!confirm("Account '"+c.name+"' delete karein?")) return;
@@ -3862,8 +3966,15 @@ function saveAccount(id){
   const dup=(DB.customers||[]).find(c=>c.id!==id && ((np && normPhone(c.phone)===np) ||
     (!np && rec.village && (c.name||"").trim().toLowerCase()===name.toLowerCase() && (c.village||"").trim().toLowerCase()===rec.village.toLowerCase())));
   if(dup){ toast("Is number ka account pehle se hai: "+dup.name+" ("+(dup.village||"")+") — naya account nahi banaya.", "err"); return; }
-  if(id){ const c=custById(id); if(c) Object.assign(c, rec); log("Account updated", name); }
-  else{ DB.customers.unshift(Object.assign({id:uid("cus")}, rec)); log("Account opened", name); }
+  if(id){ const c=custById(id);
+    if(c){ const _oldNm=c.name; Object.assign(c, rec); c.ts=Date.now();
+      if(_oldNm && _oldNm!==name){
+        DB.sales.forEach(x=>{ if(x.customerId===id){ x.customerName=name; x.ts=Date.now(); } });
+        DB.payments.forEach(x=>{ if(x.accountId===id){ x.accountName=name; x.ts=Date.now(); } });
+        DB.holds.forEach(x=>{ if(x.customerId===id){ x.customerName=name; x.ts=Date.now(); } });
+      } }
+    log("Account updated", name); }
+  else{ DB.customers.unshift(Object.assign({id:uid("cus"), ts:Date.now()}, rec)); log("Account opened", name); }
   saveDB(); closeModal(); render(); toast("Account saved.", "ok");
 }
 function vAccountLedger(){
@@ -3936,8 +4047,9 @@ function doAreaTool(){
   DB.suppliers.forEach(s=>{ if(keyOf(s.village)===src) n++; });
   if(!n){ toast("Is area me koi party nahi mili.", "err"); return; }
   if(!confirm(n+" parties ki village '"+srcG.label+"' se '"+newName+"' kar dein?")) return;
-  DB.customers.forEach(c=>{ if(keyOf(c.village)===src) c.village=newName; });
-  DB.suppliers.forEach(s=>{ if(keyOf(s.village)===src) s.village=newName; });
+  const _nowA=Date.now();
+  DB.customers.forEach(c=>{ if(keyOf(c.village)===src){ c.village=newName; c.ts=_nowA; } });
+  DB.suppliers.forEach(s=>{ if(keyOf(s.village)===src){ s.village=newName; s.ts=_nowA; } });
   log("Area "+(mode==="rename"?"renamed":"merged"), srcG.label+" → "+newName+" ("+n+" parties)");
   saveDB(); closeModal(); render(); toast("Area update ho gaya: "+n+" parties.", "ok");
 }
@@ -4082,16 +4194,23 @@ function saveHold(){
   const disc=draftDisc(sub);
   const total=Math.max(0,sub-disc);
   /* v1.3.5: credit/split hold par tendered se phantom cash advance na bane */
-  const adv=(draft.method==="cash"||draft.method==="bank")?Math.min(total, Math.max(0, Math.round(Number(draft.tendered)||0))):0;
+  /* v1.3.6: tendered sirf cash/split me cash hota hai — bank method par
+     purani tendered value se phantom bank advance ban jata tha. */
+  const adv=(draft.method==="cash"||draft.method==="split")?Math.min(total, Math.max(0, Math.round(Number(draft.tendered)||0))):0;
   if(adv>0 && !usr_require("pay")) return; /* advance leg ke liye "pay" chahiye */
   const h={id:uid("hold"), date:draft.date||todayStr(), ts:Date.now(),
     customerId:draft.customerId||null, customerName:nm, walkinPhone:draft.walkinPhone||"",
     items:draft.items.map(it=>({pid:it.pid,name:it.name,qty:it.qty,unit:it.unit,rate:it.rate,amount:Math.round(it.qty*it.rate)})),
     subtotal:Math.round(sub), discount:disc, total:total, advance:adv, status:"active",
+    /* v1.3.6: naya hold reservation model hai (stock hold par nahi katta,
+       pickup par katta hai) — flag lazmi, warna migrateDB reload par isay
+       legacy stock-deducted samajh leta tha: reservation ghayab, cancel par
+       phantom stock ban jata tha. */
+    stockDeducted:false,
     notes:"", advancePayId:null, by:session?session.role:""};
   if(adv>0){
     const pay={id:uid("pay"), no:nextRcptNo(), date:h.date, ts:Date.now(), type:"in", amount:adv,
-      method:(draft.method==="bank"?"bank":"cash"), status:"cleared",
+      method:"cash", status:"cleared", kind:"hold-advance",
       accountId:h.customerId, accountName:nm, ref:"", purpose:"Hold advance", notes:"Hold booking advance", by:session?session.role:""};
     DB.payments.unshift(pay); h.advancePayId=pay.id;
   }
@@ -4132,15 +4251,21 @@ function doPickHold(id){
       if(_pQty[it.pid]>av){ toast("Stock kam hai: "+p.name+" (available "+fmtNum(av)+") — pickup nahi ho sakta.", "err"); return; } }
   }
   const excess=Math.max(0, adv+nowAmt-h.total);
-  if(excess>0 && !h.customerId){ toast("Raqam total se zyada hai (Rs "+fmt(excess)+") — walk-in ko baqi wapas karein, exact raqam likhein.", "err"); return; }
+  if(excess>0 && !h.customerId){ toast("Raqam total se zyada hai ("+fmt(excess)+") — walk-in ko baqi wapas karein, exact raqam likhein.", "err"); return; }
   const paid=Math.min(h.total, adv+nowAmt);
   const due=h.total-paid;
-  if(due>0 && !h.customerId){ toast("Baqi Rs "+fmt(due)+" khata me dalne ke liye pehle customer ko Accounts me add karein.", "err"); return; }
+  if(due>0 && !h.customerId){ toast("Baqi "+fmt(due)+" khata me dalne ke liye pehle customer ko Accounts me add karein.", "err"); return; }
   /* C7: bank sirf SALE se derive ho — alag bank payment NAHI banti, aur
      advance payment pickup par retire hoti hai (warna khata + bank dono me
      advance do dafa gin-ta hai). cashPaid me advance ka cash hissa bhi hai
      taake paid−cashPaid me advance shaamil na ho. */
-  const cashPaid=Math.min(paid, (advMethod==="cash"?adv:0)+(method==="cash"?nowAmt:0));
+  /* v1.3.6: excess pehle pickup wali raqam se, phir advance se — cash/bank
+     split asal raqam ke mutabiq rahe (bank advance + cash excess par pehle
+     cash zyada aur bank kam gin-ta tha). */
+  const _exNow=Math.min(excess, nowAmt), _exAdv=excess-_exNow;
+  const _exCash=(method==="cash"?_exNow:0)+(advMethod==="cash"?_exAdv:0);
+  const _exBank=excess-_exCash;
+  const cashPaid=Math.max(0, Math.min(paid, (advMethod==="cash"?adv:0)+(method==="cash"?nowAmt:0)-_exCash));
   /* Sale method asal collection se: poori adaigi ho to jis method se aakhri
      raqam aayi (pickup, warna advance); baqi ho to credit (khata). */
   const collMethod=nowAmt>0?method:(adv>0?advMethod:"credit");
@@ -4157,7 +4282,7 @@ function doPickHold(id){
     const cq=used.reduce((a,u)=>a+Number(u.qty),0);
     it.cost=cq>1e-9?Math.round(used.reduce((a,u)=>a+Number(u.qty)*Number(u.cost),0)/cq*100)/100:(Number(p.cost)||0);
   });
-  h.status="picked"; h.pickedAt=Date.now();
+  h.status="picked"; h.pickedAt=Date.now(); h.ts=Date.now();
   DB.sales.unshift(sale);
   if(advPay){
     recordDelete(advPay.id);
@@ -4165,8 +4290,11 @@ function doPickHold(id){
     log("Hold advance retired into sale", sale.no+" — "+fmt(adv));
   }
   if(excess>0 && h.customerId){
-    DB.payments.unshift({id:uid("pay"), no:nextRcptNo(), date:todayStr(), ts:Date.now(), type:"in", amount:excess,
-      method:(method==="bank"?"bank":"cash"), status:"cleared", accountId:h.customerId, accountName:h.customerName,
+    if(_exCash>0) DB.payments.unshift({id:uid("pay"), no:nextRcptNo(), date:todayStr(), ts:Date.now(), type:"in", amount:_exCash,
+      method:"cash", status:"cleared", kind:"hold-excess", accountId:h.customerId, accountName:h.customerName,
+      ref:"", purpose:"Hold pickup extra (advance)", notes:"Hold "+sale.no+" se zyada raqam — customer advance", by:session?session.role:""});
+    if(_exBank>0) DB.payments.unshift({id:uid("pay"), no:nextRcptNo(), date:todayStr(), ts:Date.now(), type:"in", amount:_exBank,
+      method:"bank", status:"cleared", kind:"hold-excess", accountId:h.customerId, accountName:h.customerName,
       ref:"", purpose:"Hold pickup extra (advance)", notes:"Hold "+sale.no+" se zyada raqam — customer advance", by:session?session.role:""});
     log("Hold pickup excess advance", h.customerName+" — "+fmt(excess));
   }
@@ -4408,7 +4536,7 @@ function printPayment(id){
      <div class="row"><span>Method:</span><b>${esc(p.method)}</b></div>
      ${p.ref?`<div class="row"><span>Reference:</span><b>${esc(p.ref)}</b></div>`:""}
      ${p.purpose?`<div class="row"><span>Purpose:</span><b>${esc(p.purpose)}</b></div>`:""}
-     <div class="row tot"><span>Amount:</span><b>Rs ${fmt(p.amount)}</b></div>
+     <div class="row tot"><span>Amount:</span><b>${fmt(p.amount)}</b></div>
      <div class="sign"><span>Signature: ______________</span></div>`);
 }
 let payQ="";
@@ -4421,7 +4549,7 @@ function vPayments(){
   const expCats=["Home Exp","Electricity","Medicine","Fee","Net Bill","Sim Package","Groceries","Mehman Nawazi","Transport","Mazdoori","Repair","Rent","Khana","Fuel","Kapre","Mobile Load","Stationery","Other"];
   const expTotals={}; expCats.forEach(c=>expTotals[c]=0);
   DB.payments.filter(p=>p.type==="out"&&p.status!=="pending"&&p.category&&p.category!=="Dasti Advance"&&(p.expFor==="Shop"||p.expFor==="Home")).forEach(p=>{ if(expTotals[p.category]!==undefined) expTotals[p.category]+=Number(p.amount)||0; });
-  const expRows=expCats.map(c=>expTotals[c]>0?`<div class="row"><span>${esc(c)}</span><b>Rs ${fmt(expTotals[c])}</b></div>`:"").join("");
+  const expRows=expCats.map(c=>expTotals[c]>0?`<div class="row"><span>${esc(c)}</span><b>${fmt(expTotals[c])}</b></div>`:"").join("");
   const expTotal=expCats.reduce((a,c)=>a+expTotals[c],0);
   const shopExpTot=DB.payments.filter(p=>p.type==="out"&&p.status!=="pending"&&p.expFor==="Shop"&&p.category!=="Dasti Advance").reduce((a,p)=>a+Number(p.amount||0),0);
   const homeExpTot=DB.payments.filter(p=>p.type==="out"&&p.status!=="pending"&&p.expFor==="Home"&&p.category!=="Dasti Advance").reduce((a,p)=>a+Number(p.amount||0),0);
@@ -4430,10 +4558,10 @@ function vPayments(){
     <div class="stat"><div class="lbl">Total Paid Out</div><div class="val">${maskAmt(fmt(tout))}</div><div class="sub">cleared only</div></div>
     <div class="stat"><div class="lbl">Cash in Hand</div><div class="val">${maskAmt(fmt(cashInHand()))}</div><div class="sub">cash on hand now</div></div>
   </div>
-  ${expTotal>0?`<div class="card mb"><div class="card-title">Expenses by Category (Kharcha — Category ke hisab se)</div>${expRows}<div class="row tot"><span>Total Expenses</span><b>Rs ${fmt(expTotal)}</b></div></div>`:""}
+  ${expTotal>0?`<div class="card mb"><div class="card-title">Expenses by Category (Kharcha — Category ke hisab se)</div>${expRows}<div class="row tot"><span>Total Expenses</span><b>${fmt(expTotal)}</b></div></div>`:""}
   ${(()=>{ const dOut=DB.payments.filter(p=>p.type==="out"&&p.category==="Dasti Advance"&&p.status!=="pending").reduce((a,p)=>a+Number(p.amount||0),0);
   const dIn=DB.payments.filter(p=>p.type==="in"&&p.category==="Dasti Advance"&&p.status!=="pending").reduce((a,p)=>a+Number(p.amount||0),0);
-  return (dOut>0||dIn>0)?`<div class="card mb"><div class="card-title">Dasti Advance (wapsi wali raqam — ye kharcha NAHI hai)</div><div class="row"><span>Wapis aana baqi</span><b>Rs ${fmt(dOut-dIn)}</b></div><div class="row"><span>Di gayi (total)</span><b>Rs ${fmt(dOut)}</b></div><div class="row"><span>Wapis aayi (total)</span><b>Rs ${fmt(dIn)}</b></div></div>`:""; })()}
+  return (dOut>0||dIn>0)?`<div class="card mb"><div class="card-title">Dasti Advance (wapsi wali raqam — ye kharcha NAHI hai)</div><div class="row"><span>Wapis aana baqi</span><b>${fmt(dOut-dIn)}</b></div><div class="row"><span>Di gayi (total)</span><b>${fmt(dOut)}</b></div><div class="row"><span>Wapis aayi (total)</span><b>${fmt(dIn)}</b></div></div>`:""; })()}
   <div class="card"><div class="toolbar"><button class="btn btn-green" onclick="openPayment('in')">+ Payment In</button><button class="btn btn-amber" onclick="openPayment('out')">+ Payment Out</button><input class="grow" id="pay-searchbox" placeholder="Client / receipt / purpose search..." value="${esc(payQ)}" oninput="paySearchBox(this)" autocomplete="off"></div>
   ${rows.length?'<table class="tbl"><tr><th>Receipt No</th><th>Date</th><th>Type</th><th>Account</th><th>Category</th><th>Purpose / Notes</th><th>Method</th><th class="num">Amount</th><th class="r">Action</th></tr>'+
    rows.map(p=>'<tr'+ctr_markRowAttr(p)+'><td><b>'+esc(p.no||"\u2014")+'</b>'+ctr_markBadge(p)+ctr_noteLine(p)+usr_lockBadge(p)+'</td><td>'+fmtDate(p.date)+'</td><td>'+(p.type==="in"?'<span class="badge b-green">In</span>':'<span class="badge b-amber">Out</span>')+'</td><td>'+accLink(p.accountId, p.accountName)+((p.kind==="supplier" || (p.accountId && supById(p.accountId)))?'<br><span class="badge b-blue">Supplier</span>':"")+'</td><td>'+(p.category?'<span class="badge">'+esc(p.category)+'</span>':'—')+'</td><td>'+esc(p.purpose||p.notes||"\u2014")+(p.ref?'<div class="small">ref: '+esc(p.ref)+'</div>':"")+'</td><td>'+esc(p.method)+'</td><td class="num">'+maskAmt(fmt(p.amount))+'</td><td class="r nowrap"><button class="btn btn-ghost btn-sm" onclick="printPayment(\''+p.id+'\')">\uD83D\uDDA8</button> '+(isAdmin()?'<button class="btn btn-blue btn-sm" onclick="editPayment(\''+p.id+'\')">Edit</button>':"")+ctr_markBtn("payment",p.id)+" "+ctr_noteBtn("payment",p.id)+(isAdmin()?'<button class="btn btn-ghost btn-sm" onclick="usr_lockModal(\'payments\',\''+p.id+'\')">🔒</button>':"")+' <button class="btn btn-red btn-sm" onclick="delPayment(\''+p.id+'\')">Delete</button>'+'</td></tr>').join("")+'</table>'
@@ -4553,57 +4681,75 @@ let auditPid="";
 let auditQ="";
 function auditSearch(el){ const pos=el.selectionStart; auditQ=el.value; render(); keepSearchFocus("audit-search", pos); }
 function stockAudit(p){
+  /* v1.3.6 HONEST AUDIT (owner: "opening m purchase sy dekho na k kitna
+     maal aya hy", "koi bhi stock purchase sy ziyada ka ni hona chahiye"):
+     sirf ASAL entries gini jati hain — koi reconstructed/invented opening
+     nahi (v1.3.5 ki reconstruction ghalat thi, Vertex IN 11 ban gaya tha).
+     IN  = opening batches origQty + normal purchases recQty
+           + adjustment batches origQty (sirf barhaya hua hissa)
+           (return/reversal batches naya maal nahi — record only)
+           + document (noStockAdd) challan SIRF tab jab opening batch na ho
+             (warna wahi maal hai jo opening me hai — double count nahi).
+     OUT = sales qty (return par sale qty net ho jati hai aur maal asal
+           batch me wapas jata hai, origQty nahi barhta — double count nahi;
+           purani returned/reversal batches jo alag bani hain wo IN me hain).
+     adjustOut counter OUT me NAHI gina jata: nakam adjustments se ye
+     counter kharab ho chuka hai (Vertex adjustOut 4, stock phir bhi 2) —
+     record ke tor par alag dikhaya jata hai. Farq ho to farq saaf dikhta hai. */
   const nm=(p.name||"").toLowerCase();
-  const C=Math.round((Number(p.stock)||0)*100)/100;
+  const r2=x=>Math.round((Number(x)||0)*100)/100;
+  const C=r2(p.stock);
+  const match=it=> it.pid ? it.pid===p.id : String(it.name||"").toLowerCase()===nm;
   const souts=[];
   (DB.sales||[]).forEach(s=>{ (s.items||[]).forEach(it=>{
-    if(it.pid===p.id || String(it.name||"").toLowerCase()===nm)
-      souts.push({date:s.date||"", ts:s.ts||0, no:s.no||"", customer:s.customerName||"", qty:Number(it.qty)||0});
+    if(match(it)) souts.push({date:s.date||"", ts:s.ts||0, no:s.no||"", customer:s.customerName||"", qty:Number(it.qty)||0});
   });});
-  const S=Math.round(souts.reduce((a,x)=>a+x.qty,0)*100)/100;
+  const S=r2(souts.reduce((a,x)=>a+x.qty,0));
+  const batches=(p.batches||[]);
+  const origOf=b=>r2(b.origQty!=null?b.origQty:b.qty);
+  const openingBatches=batches.filter(b=>(b.ref||"")==="opening balance");
+  const openingIn=r2(openingBatches.reduce((a,b)=>a+origOf(b),0));
+  /* Sirf adjustment batches IN me gine jate hain (doAdjust barhane par
+     batch origQty = barhaya hua hissa hota hai — owner ki confirm ki hui
+     correction). Return/reversal/physical-verification batches naya maal
+     nahi hain: physical verification batch ka origQty us waqt ka KUL stock
+     hota hai (asal data: Methra origQty 1650, asal aya 2000 — ginne se
+     IN 3650 invented ban gaya tha). Ye record ke tor par dikhaye jate
+     hain, IN me nahi gine jate. */
+  const otherBatches=batches.filter(b=>{
+    const ref=(b.ref||"");
+    return ref.indexOf("adjustment:")===0;
+  }).map(b=>({date:b.date||"", qty:origOf(b), ref:b.ref||""}));
+  const recordBatches=batches.filter(b=>{
+    const ref=(b.ref||"");
+    return ref.indexOf("reversal")>=0 || ref.indexOf("return")===0 || ref.indexOf("physical verification")===0;
+  }).map(b=>({date:b.date||"", qty:origOf(b), ref:b.ref||""}));
+  const otherIn=r2(otherBatches.reduce((a,x)=>a+x.qty,0));
   const pins=[];
   let P_normal=0, P_doc=0;
   (DB.purchases||[]).forEach(o=>{ (o.items||[]).forEach(it=>{
-    if(String(it.name||"").toLowerCase()===nm && (Number(it.recQty)||0)>0){
-      if(o.noStockAdd){
-        /* ye purchase asal stock ka record hai (jaise GRN-768) — received qty
-           hi asal IN hai (baad me return ho to recQty kam ho jati hai). */
-        const q=Math.round((Number(it.recQty)||0)*100)/100;
-        P_doc=Math.round((P_doc+q)*100)/100;
-        pins.push({date:o.date||"", ts:o.ts||0, supplier:o.supplier||"", ref:o.invoiceRef||"", qty:q, docOnly:true});
-      }else{
-        const q=Math.round((Number(it.recQty)||0)*100)/100;
-        P_normal=Math.round((P_normal+q)*100)/100;
-        pins.push({date:o.date||"", ts:o.ts||0, supplier:o.supplier||"", ref:o.invoiceRef||"", qty:q});
-      }
+    if(match(it) && (Number(it.recQty)||0)>0){
+      const q=r2(it.recQty);
+      if(o.noStockAdd){ P_doc=r2(P_doc+q); pins.push({date:o.date||"", ts:o.ts||0, supplier:o.supplier||"", ref:o.invoiceRef||o.invoiceNo||"", qty:q, docOnly:true}); }
+      else { P_normal=r2(P_normal+q); pins.push({date:o.date||"", ts:o.ts||0, supplier:o.supplier||"", ref:o.invoiceRef||o.invoiceNo||"", qty:q}); }
     }
   });});
-  const adjs=(p.batches||[]).filter(b=>(b.ref||"").indexOf("adjustment:")===0).map(b=>({date:b.date||"", qty:Number(b.origQty)||0, ref:b.ref||""}));
-  const adjIn=Math.round(adjs.reduce((a,x)=>a+x.qty,0)*100)/100;
-  /* Write-downs (doAdjust decreases) bhi hisaab me — warna false discrepancy. */
-  const adjOut=Math.round((Number(p.adjustOut)||0)*100)/100;
-  /* v1.3.5: opening hamesha reconstruct karein — document (noStockAdd)
-     purchase opening stock ka RECORD hai, alag se IN nahi. Pehle P_doc>0
-     par opening null kar dete thay, is liye opening-batch wala stock kabhi
-     gina hi nahi gaya aur 9 products par jhoota diff aata tha (Vertex:
-     doc 5, bika 5, adjustOut 4, asal 2 → expected -4, diff 6).
-     Reconstructed opening = maujooda + bika + adjustOut - normal purchases
-     - adjustment batches. Document qty is opening ka hissa hai, is liye
-     opening row sirf document se ZYADA hissa dikhati hai (double count
-     nahi). Agar reconstructed opening document qty se kam ho to asal
-     discrepancy hai — diff waisa hi show hoga. */
-  const totalOut=Math.round((S+adjOut)*100)/100;
-  const reconOpening=Math.round((C+totalOut-P_normal-adjIn)*100)/100;
-  const extraOpening=Math.round((reconOpening-P_doc)*100)/100;
-  let opening=null;
-  if(extraOpening>0.001){
-    const ob=(p.batches||[]).find(b=>(b.ref||"")==="opening balance");
-    opening={qty:extraOpening, date:ob?(ob.date||""):""};
-  }
-  const totalIn=Math.round(((opening?opening.qty:0)+P_normal+P_doc+adjIn)*100)/100;
-  const expected=Math.round((totalIn-totalOut)*100)/100;
+  const docCounted = openingBatches.length===0;
+  const totalIn=r2(openingIn+P_normal+otherIn+(docCounted?P_doc:0));
+  const totalOut=S;
+  const expected=r2(totalIn-totalOut);
   const actual=C;
-  return {opening:opening, pins:pins, adjs:adjs, souts:souts, adjOut:adjOut, totalIn:totalIn, totalOut:totalOut, expected:expected, actual:actual, diff:Math.round((actual-expected)*100)/100};
+  return {openingBatches:openingBatches.map(b=>({date:b.date||"", qty:origOf(b)})),
+    openingIn:openingIn, otherBatches:otherBatches, otherIn:otherIn, recordBatches:recordBatches,
+    pins:pins, souts:souts, docCounted:docCounted, docQty:P_doc,
+    adjOut:r2(p.adjustOut), totalIn:totalIn, totalOut:totalOut,
+    expected:expected, actual:actual, diff:r2(actual-expected),
+    /* Owner rule flag: stock opening+purchase se zyada — adjustment batch
+       IN me gina jata hai hisaab ke liye, lekin flag asal maal (opening +
+       purchase) se muqabla karta hai, warna confirm ki hui zyada adjustment
+       khud apna IN barha kar flag chhupa deti. */
+    purchaseIn:r2(openingIn+P_normal+(docCounted?P_doc:0)),
+    overIn: actual>r2(openingIn+P_normal+(docCounted?P_doc:0))+0.01};
 }
 function vStockAudit(){
   const aq=(auditQ||"").toLowerCase();
@@ -4613,15 +4759,15 @@ function vStockAudit(){
   if(p){
     const a=stockAudit(p);
     const rows=[];
-    if(a.opening) rows.push({date:a.opening.date, ts:0, d:"Opening stock", inn:a.opening.qty, out:0});
-    a.pins.forEach(x=>rows.push({date:x.date, ts:x.ts, d:"Purchase — "+x.supplier+(x.ref?" ("+x.ref+")":"")+(x.docOnly?" (document record — opening stock)":""), inn:x.qty, out:0}));
-    a.adjs.forEach(x=>rows.push({date:x.date, ts:0, d:x.ref, inn:x.qty, out:0}));
+    a.openingBatches.forEach(x=>rows.push({date:x.date, ts:0, d:"Opening stock", inn:x.qty, out:0}));
+    a.pins.forEach(x=>rows.push({date:x.date, ts:x.ts, d:"Purchase — "+x.supplier+(x.ref?" ("+x.ref+")":"")+(x.docOnly?(a.docCounted?" (document challan — opening maal)":" (document record — wahi maal jo opening me hai, dobara nahi gina)"):""), inn:(x.docOnly&&!a.docCounted)?0:x.qty, out:0}));
+    a.otherBatches.forEach(x=>rows.push({date:x.date, ts:0, d:x.ref, inn:x.qty, out:0}));
+    a.recordBatches.forEach(x=>rows.push({date:x.date, ts:0, d:x.ref+" (record — wahi maal, dobara nahi gina)", inn:0, out:0}));
     a.souts.forEach(x=>rows.push({date:x.date, ts:x.ts, d:"Sale "+x.no+" — "+x.customer, inn:0, out:x.qty}));
     rows.sort((x,y)=>(x.date<y.date?-1:(x.date>y.date?1:0))||((x.ts||0)-(y.ts||0)));
-    /* adjustOut totalOut me gina jata hai — us ki row bhi ho, warna row
-       balance expected se nahi milta. Tareekh maloom nahi (kul jama hai),
-       is liye aakhir me dikhayein. */
-    if(a.adjOut>0.001) rows.push({date:"", ts:0, d:"Stock adjustment (kul kam kiya gaya)", inn:0, out:a.adjOut});
+    /* adjustOut sirf record hai, OUT me nahi gina jata (nakam adjustments se
+       counter kharab ho sakta hai) — row balance Expected par khatam hota hai. */
+    if(a.adjOut>0.001) rows.push({date:"", ts:0, d:"Stock adjustment record (kul kam kiya gaya: "+fmtNum(a.adjOut)+" — hisaab me nahi gina)", inn:0, out:0});
     let bal=0;
     const body=rows.map(r=>{ bal=Math.round((bal+r.inn-r.out)*100)/100;
       return '<tr><td>'+(r.date?fmtDate(r.date):"—")+'</td><td>'+esc(r.d)+'</td><td class="num">'+(r.inn?fmtNum(r.inn):"—")+'</td><td class="num">'+(r.out?fmtNum(r.out):"—")+'</td><td class="num"><b>'+fmtNum(bal)+'</b></td></tr>'; }).join("");
@@ -4632,15 +4778,17 @@ function vStockAudit(){
       +'<div class="stat red"><div class="lbl">Total OUT (bika)</div><div class="val">'+fmtNum(a.totalOut)+' '+esc(p.unit||"")+'</div><div class="sub">'+a.souts.length+' sales</div></div>'
       +'<div class="stat"><div class="lbl">Expected (IN − OUT)</div><div class="val">'+fmtNum(a.expected)+'</div><div class="sub">hisab se hona chahiye</div></div>'
       +'<div class="stat '+(ok?"green":"red")+'"><div class="lbl">Actual Stock</div><div class="val">'+fmtNum(a.actual)+'</div><div class="sub">'+(ok?"✓ hisab mil gaya":"⚠ farq: "+fmtNum(a.diff))+'</div></div></div>'
+      +(a.overIn?'<p class="small" style="color:var(--red)"><b>⚠ Stock purchase/opening se zyada hai</b> — asal stock '+fmtNum(a.actual)+' hai lekin opening/purchase se kul maal aya '+fmtNum(a.purchaseIn)+' hai. Stock purchase se zyada nahi hona chahiye; physical count kar ke adjust karein.</p>':"")
+      +(!ok?'<p class="small" style="color:var(--red)"><b>⚠ Farq '+fmtNum(a.diff)+'</b> — hisaab se stock '+fmtNum(a.expected)+' hona chahiye tha, asal '+fmtNum(a.actual)+' hai. Physical count kar ke Stock Adjustment se theek karein.</p>':"")
       +(rows.length?'<table class="tbl"><tr><th>Date</th><th>Detail</th><th class="num">IN</th><th class="num">OUT</th><th class="num">Balance</th></tr>'+body+'</table>':'<p class="small">Koi movement nahi.</p>')
-      +'<p class="small muted mt">Batches me abhi: '+(p.batches.length?p.batches.map(b=>fmtNum(b.qty)+' '+esc(p.unit||"")+' <span style="opacity:.65">('+(b.date||"")+(b.ref?" • "+esc(b.ref):"")+')</span>').join(" &nbsp;•&nbsp; "):"koi batch nahi")+'</p>';
+      +'<p class="small muted mt">Batches me abhi: '+((p.batches||[]).some(b=>(Number(b.qty)||0)>1e-9)?p.batches.filter(b=>(Number(b.qty)||0)>1e-9).map(b=>fmtNum(b.qty)+' '+esc(p.unit||"")+' <span style="opacity:.65">('+(b.date||"")+(b.ref?" • "+esc(b.ref):"")+')</span>').join(" &nbsp;•&nbsp; "):"koi batch nahi")+'</p>';
   }
   const sumRows=DB.products.filter(q=>!aq||(q.name||"").toLowerCase().includes(aq)).map(q=>{ const a=stockAudit(q); const ok=Math.abs(a.diff)<0.01;
-    return '<tr><td><a class="acclink" href="#" onclick="auditPid=\''+q.id+'\';render();return false;">'+esc(q.name)+'</a></td><td class="num">'+fmtNum(a.totalIn)+'</td><td class="num">'+fmtNum(a.totalOut)+'</td><td class="num">'+fmtNum(a.expected)+'</td><td class="num"><b>'+fmtNum(a.actual)+'</b></td><td class="num" style="color:'+(ok?"var(--green)":"var(--red)")+'"><b>'+(ok?"✓":fmtNum(a.diff))+'</b></td><td><button class="btn btn-ghost btn-sm" onclick="auditPid=\''+q.id+'\';render()">Detail</button></td></tr>'; }).join("");
+    return '<tr><td><a class="acclink" href="#" onclick="auditPid=\''+q.id+'\';render();return false;">'+esc(q.name)+'</a>'+(a.overIn?' <span class="badge b-red">⚠ stock purchase se zyada</span>':"")+'</td><td class="num">'+fmtNum(a.totalIn)+'</td><td class="num">'+fmtNum(a.totalOut)+'</td><td class="num">'+fmtNum(a.expected)+'</td><td class="num"><b>'+fmtNum(a.actual)+'</b></td><td class="num" style="color:'+(ok?"var(--green)":"var(--red)")+'"><b>'+(ok?"✓":fmtNum(a.diff))+'</b></td><td><button class="btn btn-ghost btn-sm" onclick="auditPid=\''+q.id+'\';render()">Detail</button></td></tr>'; }).join("");
   return '<div class="card"><div class="toolbar"><b>📦 Stock In/Out Audit</b>'
     +'<select onchange="auditPid=this.value;render()" style="max-width:280px"><option value="">— Product select karein —</option>'+opts+'</select>'
     +'<input class="grow" id="audit-search" placeholder="Search product..." value="'+esc(auditQ)+'" oninput="auditSearch(this)" autocomplete="off"></div>'
-    +'<p class="small muted mb">Kitna maal aya, kab aya, kitna bika, aur ab kitna baki hai — poora hisab. <b>Farq (⚠)</b> ka matlab stock adjust ya opening edit hui hai.</p>'
+    +'<p class="small muted mb">Kitna maal aya, kab aya, kitna bika, aur ab kitna baki hai — sirf asal entries ka hisab, koi khud se banaya number nahi. <b>Farq (⚠)</b> ho to physical count kar ke adjust karein. Stock purchase/opening se zyada kabhi nahi hona chahiye.</p>'
     +detail
     +'<h3 class="mt">All Products Summary</h3>'
     +(sumRows?'<table class="tbl"><tr><th>Product</th><th class="num">Total IN</th><th class="num">Sold OUT</th><th class="num">Expected</th><th class="num">Actual</th><th class="num">Diff</th><th></th></tr>'+sumRows+'</table>':'<p class="small">'+(aq?"Is search mein koi product nahi mila.":"No products.")+'</p>')
@@ -4920,8 +5068,8 @@ function printSale(id){
     '<tr><td>Discount</td><td style="text-align:right">'+fmt(s.discount)+'</td></tr>'+
     '<tr><td><b>Grand Total</b></td><td style="text-align:right"><b>'+fmt(s.total)+'</b></td></tr>'+
     '<tr><td>Paid</td><td style="text-align:right">'+fmt(s.paid)+'</td></tr>'+
-    (s.due>0?'<tr><td><b>Due (udhaar)</b></td><td style="text-align:right"><b>'+fmt(s.due)+'</b></td></tr>':"")+'</table>'+
-    (s.due>0?'<div class="sign"><span>Customer signature: ______________</span></div>':"")+'<div class="c">— — — — — — — — —<br>Thank you for your business!<br><span class="urdu">شکریہ</span></div>');
+    (((Number(s.total)||0)-(Number(s.paid)||0))>0?'<tr><td><b>Due (udhaar)</b></td><td style="text-align:right"><b>'+fmt((Number(s.total)||0)-(Number(s.paid)||0))+'</b></td></tr>':"")+'</table>'+
+    (((Number(s.total)||0)-(Number(s.paid)||0))>0?'<div class="sign"><span>Customer signature: ______________</span></div>':"")+'<div class="c">— — — — — — — — —<br>Thank you for your business!<br><span class="urdu">شکریہ</span></div>');
   log("Bill printed", s.no);
 }
 function printStatement(custId){
@@ -5096,6 +5244,9 @@ var License = (function(){
     // made graceLocked false and let it bill forever offline. 0 grace days
     // left locks billing; data stays viewable.
     if(!lc) return 0;
+    // v1.3.6: future lastCheck (2084 clock jump) clamp — warna grace kabhi
+    // khatam nahi hoti aur recheck kabhi nahi chalta.
+    if(lc > Date.now()) lc = Date.now();
     return Math.max(0, 7 - Math.floor((Date.now() - lc) / 86400000));
   }
   function getStatus(){
@@ -5596,10 +5747,11 @@ function wh_consumeFEFO(p, qty, preferBid, opts){
   ensureBatches(p);
   opts = opts || {};
   var includeExpired = !!opts.includeExpired;
+  var includeInactive = !!opts.includeInactive;
   var rem = Math.round(Number(qty)*100)/100;
   var used = [];
   var eligible = (p.batches||[]).filter(function(b){
-    return (Number(b.qty)||0) > 1e-9 && (includeExpired || !wh_isExpired(b)) && wh_warehouseActive(wh_batchWarehouse(b));
+    return (Number(b.qty)||0) > 1e-9 && (includeExpired || !wh_isExpired(b)) && (includeInactive || wh_warehouseActive(wh_batchWarehouse(b)));
   });
   eligible.sort(wh_fefoSort);
   var takeFrom=function(b){
@@ -5615,7 +5767,10 @@ function wh_consumeFEFO(p, qty, preferBid, opts){
     if(pref) takeFrom(pref);
   }
   for(var i=0;i<eligible.length;i++){ if(rem<=1e-9) break; takeFrom(eligible[i]); }
-  p.batches=p.batches.filter(function(b){ return (Number(b.qty)||0)>1e-9; });
+  /* v1.3.6: zero-qty batch DELETE nahi karte — batch gayab ho to sync merge
+     doosri device/server copy se purani qty wali batch wapas le aata hai aur
+     bika hua stock resurrect ho jata hai (Vertex 5 bike, stock 2 reh gaya).
+     Zero batch record rehta hai; sellable/display qty>0 par filter karte hain. */
   syncStockFromBatches(p);
   return used;
 }
@@ -5713,7 +5868,7 @@ function wh_transferStock(productId, batchId, fromWid, toWid, qty, note){
     ref:"transfer from "+wh_warehouseName(fromWid), expiry:b.expiry||"", batchNo:b.batchNo||"",
     mfg:b.mfg||"", warehouseId:toWid};
   p.batches.push(nb);
-  p.batches=p.batches.filter(function(x){ return (Number(x.qty)||0)>1e-9; });
+  /* v1.3.6: zero-qty batch rakhein (sync resurrection rokne ke liye). */
   p.batches.sort(function(x,y){ return (x.date||"")<(y.date||"")?-1:((x.date||"")>(y.date||"")?1:0); });
   syncStockFromBatches(p); // bumps p.ts, recomputes stock + weighted cost
   wh_movePurchaseBatchRef(p.id, b.id, nb.id, qty); // M-M6: purchase batchIds move with the stock
@@ -5768,7 +5923,7 @@ function wh_reverseTransfer(transferId){
     src.expiry=dest.expiry||""; src.mfg=dest.mfg||"";
     p.batches.push(src);
   }
-  p.batches=p.batches.filter(function(x){ return (Number(x.qty)||0)>1e-9; });
+  /* v1.3.6: zero-qty batch rakhein (sync resurrection rokne ke liye). */
   p.batches.sort(function(x,y){ return (x.date||"")<(y.date||"")?-1:((x.date||"")>(y.date||"")?1:0); });
   syncStockFromBatches(p);
   wh_movePurchaseBatchRef(p.id, dest.id, src.id, qty); // M-M6: linkage moves back too
