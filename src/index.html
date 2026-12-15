@@ -1508,7 +1508,7 @@ function mergeSheetDB(remote, remoteSavedAt){
   /* Logs cap after merge (800) + purane tombstones prune (90 din, clock-guarded). */
   if(DB.logs&&DB.logs.length>800) DB.logs.length=800;
   pruneTombstones();
-  DB.savedAt=remoteSavedAt;
+  DB.savedAt=Math.min(Number(remoteSavedAt)||0, Date.now()+5*60*1000); /* v1.3.5: future savedAt clamp (2084 clock lesson) */
   DB.settings.lastSheetAt=remoteSavedAt;
   try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }catch(e){}
 }
@@ -2035,7 +2035,7 @@ function openExternal(url){
 }
 function waOpen(phone, text){
   const n=waPhone(phone);
-  if(!n){ toast("Is ka phone number nahi hai — pehle number save karein.", "err"); return; }
+  if(!/^92\d{10}$/.test(n)){ toast("Phone number sahi nahi hai — pehle sahi number save karein.", "err"); return; }
   const url="https://wa.me/"+n+"?text="+encodeURIComponent(text);
   /* Mobile (Capacitor): WebView ke andar wa.me nahi khulta — Browser plugin se
      OS ko handover karo taake WhatsApp app prefilled message ke saath khule.
@@ -2993,7 +2993,10 @@ function saveProduct(id){
     cost:Math.max(0,Number(g("f-cost"))||0), price:Math.max(0,Number(g("f-price"))||0), alertQty:Math.max(0,Number(g("f-alert"))||0),
     batchNo:g("f-batch"), mfg:document.getElementById("f-mfgd").value, exp:document.getElementById("f-expd").value, notes:document.getElementById("f-notes").value.trim(),
     barcode:g("f-barcode"), active:document.getElementById("f-active").checked};
-  if(id){ const _p=prodById(id); const _oldName=_p?_p.name:""; Object.assign(_p, data); _p.ts=Date.now(); ensureBatches(_p);
+  if(id){ const _p=prodById(id); const _oldName=_p?_p.name:"";
+    if(_p && normName(name)!==normName(_oldName)){ const _dup2=findSimilarProduct(name, id);
+      if(_dup2 && !confirm("Ye naam maujooda product se milta hai: "+_dup2.name+" — phir bhi rename karein?")) return; }
+    Object.assign(_p, data); _p.ts=Date.now(); ensureBatches(_p);
     /* sab se purani batch edit (opening stock) + linked purchase sync */
     const ob2=_p.batches[0];
     if(ob2){
@@ -3267,12 +3270,14 @@ function adjustStock(id){
   `<p class="mb">Current stock: <b>${fmtNum(p.stock)} ${esc(p.unit)}</b></p>
    <div class="grid2"><div><label>New Quantity</label><input id="adj-qty" type="number" step="any" value="${p.stock}"></div>
    <div><label>Reason</label><select id="adj-reason"><option>Physical count</option><option>Damage</option><option>Expiry</option><option>Return to supplier</option><option>Other</option></select></div></div>`,
-  `<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>'+(isAdmin()?'<button class="btn btn-green" onclick="doAdjust('${id}')">Apply</button>`);
+  '<button class="btn btn-ghost" onclick="closeModal()">Cancel</button>'+(isAdmin()?'<button class="btn btn-green" onclick="doAdjust(\''+id+'\')">Apply</button>':''));
 }
 function doAdjust(id){
   if(typeof License!=="undefined" && !License.requireBilling()) return;
   if(!isAdmin()){ toast("Sirf Admin stock adjust kar sakta hai.", "err"); return; }
-  const p=prodById(id); const q=Math.round((Number(document.getElementById("adj-qty").value)||0)*100)/100;
+  const p=prodById(id); const _qv=document.getElementById("adj-qty").value.trim();
+  if(_qv===""||isNaN(Number(_qv))){ toast("Qty likhein.", "err"); return; }
+  const q=Math.max(0,Math.round((Number(_qv)||0)*100)/100);
   const r=document.getElementById("adj-reason").value;
   ensureBatches(p);
   const cur=Math.round((Number(p.stock)||0)*100)/100;
@@ -5273,6 +5278,7 @@ var License = (function(){
   function getStatus(){
     var lic = stored();
     if(!lic || !lic.key) return { state:"setup", type:null, expiresAt:null, daysLeft:null, graceLocked:false, lastCheck:null };
+    if(lic.status === "expired") return { state:"expired", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:0, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.status === "revoked") return { state:"revoked", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:null, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.type === "lifetime"){
       var gL = graceDaysLeft();
@@ -10818,6 +10824,7 @@ try{
 /* --- Keyboard shortcuts (F1 se start, pooray app mein) --- */
 var FKEY_VIEWS = {'F1':'dashboard','F2':'newsale','F3':'sales','F4':'payments','F5':'inventory','F6':'purchases','F7':'suppliers','F8':'reports','F9':'settings','F10':'accounts','F11':'recovery'};
 document.addEventListener('keydown', function(e){
+  if(typeof session==='undefined' || !session) return; /* v1.3.5: login screen par shortcuts band */
   var tag = (e.target && e.target.tagName || '').toLowerCase();
   var typing = tag==='input'||tag==='textarea'||tag==='select'||(e.target&&e.target.isContentEditable);
   if(e.key==='Escape'){ if(typeof closeModal==='function'){ try{closeModal();}catch(x){} } return; }
@@ -11016,7 +11023,7 @@ var _showView = (typeof showView!=='undefined') ? showView : null;
 if(_showView){
   showView = function(view, param){
     _showView(view, param);
-    if(view==='settings') setTimeout(injectDashSettings, 0);
+    if(view==='settings' && typeof currentView!=='undefined' && currentView==='settings') setTimeout(injectDashSettings, 0);
   };
 }
 var _render = (typeof render!=='undefined') ? render : null;

@@ -648,6 +648,7 @@ try{
 /* --- Keyboard shortcuts (F1 se start, pooray app mein) --- */
 var FKEY_VIEWS = {'F1':'dashboard','F2':'newsale','F3':'sales','F4':'payments','F5':'inventory','F6':'purchases','F7':'suppliers','F8':'reports','F9':'settings','F10':'accounts','F11':'recovery'};
 document.addEventListener('keydown', function(e){
+  if(typeof session==='undefined' || !session) return; /* v1.3.5: login screen par shortcuts band */
   var tag = (e.target && e.target.tagName || '').toLowerCase();
   var typing = tag==='input'||tag==='textarea'||tag==='select'||(e.target&&e.target.isContentEditable);
   if(e.key==='Escape'){ if(typeof closeModal==='function'){ try{closeModal();}catch(x){} } return; }
@@ -846,7 +847,7 @@ var _showView = (typeof showView!=='undefined') ? showView : null;
 if(_showView){
   showView = function(view, param){
     _showView(view, param);
-    if(view==='settings') setTimeout(injectDashSettings, 0);
+    if(view==='settings' && typeof currentView!=='undefined' && currentView==='settings') setTimeout(injectDashSettings, 0);
   };
 }
 var _render = (typeof render!=='undefined') ? render : null;

@@ -112,6 +112,7 @@ var License = (function(){
   function getStatus(){
     var lic = stored();
     if(!lic || !lic.key) return { state:"setup", type:null, expiresAt:null, daysLeft:null, graceLocked:false, lastCheck:null };
+    if(lic.status === "expired") return { state:"expired", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:0, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.status === "revoked") return { state:"revoked", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:null, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.type === "lifetime"){
       var gL = graceDaysLeft();
