@@ -617,7 +617,7 @@ function ctr_creditCheck(custId, dueAmt, excludeSaleId){
   let bal = custBalance(c);
   if(excludeSaleId){
     const old = DB.sales.find(s => s.id === excludeSaleId);
-    if(old) bal -= (Number(old.total) || 0) - (Number(old.paid) || 0);
+    if(old && old.customerId === custId) bal -= (Number(old.total) || 0) - (Number(old.paid) || 0);
   }
   const after = bal + (Number(dueAmt) || 0);
   res.limit = limit; res.balance = bal; res.after = after;

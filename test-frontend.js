@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.3: dynamic statusbar version
-    ok('statusbar shows v1.3.4-desktop', html.indexOf('v1.3.4-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.5-desktop', html.indexOf('v1.3.5-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -1461,7 +1461,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('WS2 day book D0 closing cash = 500', db0.closingCash === 500, 'got ' + db0.closingCash);
     ok('WS2 day book D0 has 4 events (2 sales + 2 payments)', db0.events.length === 4, 'got ' + db0.events.length);
     const db1 = ev('ac_dayBookData("' + D1 + '")');
-    ok('WS2 day book D1 credit sale = 3000, purchase = 5000', db1.creditSale === 3000 && db1.purchaseTotal === 5000);
+    ok('WS2 day book D1 credit sale = 1000 (udhaar bana, v1.3.5), purchase = 5000', db1.creditSale === 1000 && db1.purchaseTotal === 5000, 'got ' + db1.creditSale);
     ok('WS2 day book D1 payIn excludes Dasti return (1000)', db1.payIn === 1000, 'got ' + db1.payIn);
     ok('WS2 day book D1 closing cash = 500', db1.closingCash === 500, 'got ' + db1.closingCash);
 
@@ -2804,8 +2804,9 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
         JSON.stringify(_pur13.items.map(it => [it.name, it.pid || null])));
       window.eval(`DB.purchases.find(o => o.id === 'pur-pid13').items.push({name:'GROPPER 20% WG', qty:1, rate:115, amount:115, recQty:1}); migrateDB();`);
       const _pur13b = DBget().purchases.find(o => o.id === 'pur-pid13');
-      ok('v1.3.3 pid V2 runs once only (flag set, late item stays unlinked)',
-        DBget().settings.purchasePidBackfilledV2 === true && !_pur13b.items[4].pid);
+      ok('v1.3.5 pid backfill ungated (flag set ho tab bhi late item link ho jata hai)',
+        DBget().settings.purchasePidBackfilledV2 === true && _pur13b.items[4].pid === 'prd-gropper13',
+        JSON.stringify(_pur13b.items.map(it => [it.name, it.pid || null])));
 
       // ---- v1.3.4 entry ordering (ledger date aage-peeche: ts-sort se
       // backdated/batch-typed entries tareekh se bahar dikhti thin) ----
@@ -2872,6 +2873,180 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('v1.3.4 dedupe: record matching number date keeps it (typed later)',
         dupA14.no === 'INV-20261110-0007' && dupB14.no !== 'INV-20261110-0007',
         'a=' + dupA14.no + ' b=' + dupB14.no);
+
+      // ---- v1.3.5 stock audit: document (noStockAdd) purchase wale
+      // products par jhoota diff aata tha (9 live products) ----
+      resetDB(); await loginAdmin();
+      const _t15 = Date.now();
+      window.eval(`
+        DB.products.push({id:'prd-vtx15', name:'Vertex Test 3Kg', unit:'packet', cost:1850, price:2550, stock:2, adjustOut:4, batches:[{id:'bt-vtx15', qty:2, origQty:5, cost:1850, date:'2026-10-05', ref:'opening balance'}], alertQty:2, active:true, ts:${_t15}});
+        DB.purchases.push({id:'pur-vtx15', supplier:'Agri Friend International', date:'2026-09-12', ts:${_t15}, status:'received', noStockAdd:true, total:9250, items:[{pid:'prd-vtx15', name:'Vertex Test 3Kg', qty:5, recQty:5, cost:1850, amount:9250}]});
+        DB.sales.push({id:'sale-vtx15-a', no:'INV-VTX-A', date:'2026-11-29', ts:${_t15}, customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-vtx15', name:'Vertex Test 3Kg', qty:1, rate:2300, cost:1850, amount:2300}], subtotal:2300, discount:0, total:2300, paid:2300, due:0, cashPaid:2300, method:'cash', by:'admin'});
+        DB.sales.push({id:'sale-vtx15-b', no:'INV-VTX-B', date:'2026-11-30', ts:${_t15}, customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-vtx15', name:'Vertex Test 3Kg', qty:2, rate:2300, cost:1850, amount:4600}], subtotal:4600, discount:0, total:4600, paid:4600, due:0, cashPaid:4600, method:'cash', by:'admin'});
+        DB.sales.push({id:'sale-vtx15-c', no:'INV-VTX-C', date:'2026-12-08', ts:${_t15}, customerId:'', customerName:'Shoaib Akbar', walkin:false, items:[{pid:'prd-vtx15', name:'Vertex Test 3Kg', qty:2, rate:1850, cost:1850, amount:3700}], subtotal:3700, discount:0, total:3700, paid:0, due:3700, cashPaid:0, method:'credit', by:'admin'});
+        DB.products.push({id:'prd-oni15', name:'Onion Test', unit:'kg', cost:100, price:150, stock:35, batches:[{id:'bt-oni15', qty:35, origQty:1035, cost:100, date:'2026-09-01', ref:'opening balance'}], alertQty:10, active:true, ts:${_t15}});
+        DB.purchases.push({id:'pur-oni15', supplier:'Local', date:'2026-09-01', ts:${_t15}, status:'received', noStockAdd:true, total:100000, items:[{pid:'prd-oni15', name:'Onion Test', qty:1000, recQty:1000, cost:100, amount:100000}]});
+        DB.sales.push({id:'sale-oni15', no:'INV-ONI-A', date:'2026-11-01', ts:${_t15}, customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-oni15', name:'Onion Test', qty:1000, rate:150, cost:100, amount:150000}], subtotal:150000, discount:0, total:150000, paid:150000, due:0, cashPaid:150000, method:'cash', by:'admin'});
+        DB.products.push({id:'prd-nor15', name:'Normal Test', unit:'bag', cost:100, price:150, stock:7, batches:[{id:'bt-nor15', qty:7, origQty:10, cost:100, date:'2026-10-01', ref:'purchase'}], alertQty:2, active:true, ts:${_t15}});
+        DB.purchases.push({id:'pur-nor15', supplier:'Local', date:'2026-10-01', ts:${_t15}, status:'received', total:1000, items:[{pid:'prd-nor15', name:'Normal Test', qty:10, recQty:10, cost:100, amount:1000}]});
+        DB.sales.push({id:'sale-nor15', no:'INV-NOR-A', date:'2026-11-02', ts:${_t15}, customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-nor15', name:'Normal Test', qty:3, rate:150, cost:100, amount:450}], subtotal:450, discount:0, total:450, paid:450, due:0, cashPaid:450, method:'cash', by:'admin'});
+        DB.products.push({id:'prd-mix15', name:'Mix Test', unit:'pcs', cost:10, price:20, stock:12, batches:[{id:'bt-mix15', qty:12, origQty:20, cost:10, date:'2026-09-01', ref:'opening balance'}], alertQty:2, active:true, ts:${_t15}});
+        DB.purchases.push({id:'pur-mix15a', supplier:'Local', date:'2026-09-01', ts:${_t15}, status:'received', noStockAdd:true, total:100, items:[{pid:'prd-mix15', name:'Mix Test', qty:10, recQty:10, cost:10, amount:100}]});
+        DB.purchases.push({id:'pur-mix15b', supplier:'Local', date:'2026-10-15', ts:${_t15}, status:'received', total:100, items:[{pid:'prd-mix15', name:'Mix Test', qty:10, recQty:10, cost:10, amount:100}]});
+        DB.sales.push({id:'sale-mix15', no:'INV-MIX-A', date:'2026-11-03', ts:${_t15}, customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-mix15', name:'Mix Test', qty:8, rate:20, cost:10, amount:160}], subtotal:160, discount:0, total:160, paid:160, due:0, cashPaid:160, method:'cash', by:'admin'});
+      `);
+      const aVtx15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-vtx15'));
+      ok('v1.3.5 audit Vertex-like doc product diff 0 (doc 5, sold 5, adjustOut 4, stock 2)',
+        aVtx15.diff === 0 && aVtx15.expected === 2 && aVtx15.totalIn - aVtx15.totalOut === 2,
+        JSON.stringify(aVtx15));
+      const aOni15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-oni15'));
+      ok('v1.3.5 audit Onion-like doc product diff 0 (doc 1000, sold 1000, stock 35)',
+        aOni15.diff === 0 && aOni15.expected === 35 && aOni15.totalIn === 1035 && aOni15.totalOut === 1000,
+        JSON.stringify(aOni15));
+      const aNor15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-nor15'));
+      ok('v1.3.5 audit normal product unchanged (IN 10, OUT 3, stock 7, diff 0)',
+        aNor15.diff === 0 && aNor15.totalIn === 10 && aNor15.totalOut === 3 && aNor15.expected === 7,
+        JSON.stringify(aNor15));
+      const aMix15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-mix15'));
+      ok('v1.3.5 audit doc+normal purchase mix diff 0 (doc 10 + normal 10, sold 8, stock 12)',
+        aMix15.diff === 0 && aMix15.totalIn === 20 && aMix15.totalOut === 8 && aMix15.expected === 12,
+        JSON.stringify(aMix15));
+      window.eval('auditPid="prd-vtx15"; auditQ="";');
+      const auditDetail15 = window.vStockAudit();
+      ok('v1.3.5 audit header Edit Product button, no literal ${ text',
+        auditDetail15.indexOf('Edit Product') >= 0 && auditDetail15.indexOf('${isAdmin') < 0);
+      ok('v1.3.5 audit detail shows document record + adjustment rows',
+        auditDetail15.indexOf('document record') >= 0 && auditDetail15.indexOf('Stock adjustment') >= 0);
+      const balCells15 = [...auditDetail15.split('All Products Summary')[0].matchAll(/<td class="num"><b>([\d,.-]+)<\/b><\/td>/g)].map(m => m[1]);
+      ok('v1.3.5 audit detail running balance ends at actual stock 2',
+        balCells15.length > 0 && balCells15[balCells15.length - 1] === '2',
+        'balances=' + balCells15.join(','));
+      window.eval('auditPid="";');
+
+      // ---- v1.3.5 mobile label + window drag + mobile box CSS ----
+      ok('v1.3.5 statusbar version span has id for mobile label', html.indexOf('id="st-ver"') >= 0);
+      ok('v1.3.5 bridge relabels statusbar to -mobile when __MOBILE_POS__',
+        html.indexOf('_fixVerLabel') >= 0 && html.indexOf("'-mobile'") >= 0);
+      window.eval('window.__MOBILE_POS__ = "1.3.5"; _fixVerLabel();');
+      ok('v1.3.5 mobile label shows v1.3.5-mobile',
+        doc.getElementById('st-ver').textContent.indexOf('v1.3.5-mobile') >= 0,
+        doc.getElementById('st-ver').textContent);
+      window.eval('delete window.__MOBILE_POS__;');
+      ok('v1.3.5 drag handler covers topbar + side-brand + statusbar, pointerdown+mousedown',
+        html.indexOf("closest('#topbar, .side-brand, #statusbar')") >= 0 &&
+        html.indexOf("addEventListener('pointerdown', _tryDrag)") >= 0 &&
+        html.indexOf("addEventListener('mousedown', _tryDrag)") >= 0);
+      window.eval(`
+        window.__dragCalls = [];
+        window.__TAURI__ = { core: { invoke: function(cmd){ window.__dragCalls.push(cmd); return Promise.resolve(); } } };
+      `);
+      const _tbTitle = doc.querySelector('#topbar h2') || doc.getElementById('view-title') || doc.querySelector('#topbar span');
+      _tbTitle.dispatchEvent(new window.MouseEvent('mousedown', {bubbles:true, button:0}));
+      const _tbBtn = doc.querySelector('#topbar button');
+      if(_tbBtn) _tbBtn.dispatchEvent(new window.MouseEvent('mousedown', {bubbles:true, button:0}));
+      const _st = doc.getElementById('statusbar');
+      if(_st) _st.dispatchEvent(new window.MouseEvent('mousedown', {bubbles:true, button:0}));
+      await wait(50);
+      ok('v1.3.5 drag fires win_start_dragging on non-interactive topbar target, ignores buttons',
+        window.__dragCalls.filter(c => c === 'win_start_dragging').length === 1,
+        JSON.stringify(window.__dragCalls));
+      window.eval('delete window.__TAURI__; delete window.__dragCalls;');
+
+      // ---- v1.3.5 sab products linked: har collection ka repair ----
+      resetDB(); await loginAdmin();
+      window.eval(`
+        DB.products.push({id:'prd-lnk15', name:'Link Test Urea', unit:'bag', cost:100, price:150, stock:10, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.products.push({id:'prd-lnk15b', name:'Link Dup', unit:'pcs', cost:10, price:20, stock:1, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.products.push({id:'prd-lnk15c', name:'link dup', unit:'pcs', cost:10, price:20, stock:1, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.sales.push({id:'sale-lnk15', no:'INV-LNK-A', date:todayStr(), ts:Date.now(), customerId:'', customerName:'Walk-in', walkin:true, items:[{name:'LINK TEST UREA', qty:1, rate:150, cost:100, amount:150},{pid:'prd-lnk15', name:'Purana Naam Urea', qty:1, rate:150, cost:100, amount:150},{pid:'prd-gone15', name:'Link Test Urea', qty:1, rate:150, cost:100, amount:150},{name:'Link Dup', qty:1, rate:20, cost:10, amount:20}], subtotal:470, discount:0, total:470, paid:470, due:0, cashPaid:470, method:'cash', by:'admin'});
+        DB.purchases.push({id:'pur-lnk15', supplier:'Local', date:todayStr(), ts:Date.now(), status:'received', total:100, items:[{name:'link test urea', qty:1, recQty:1, cost:100, amount:100}]});
+        DB.holds.push({id:'hold-lnk15', date:todayStr(), ts:Date.now(), customerId:null, customerName:'Hold Link', items:[{name:'Link Test Urea', qty:1, unit:'bag', rate:150, amount:150}], subtotal:150, discount:0, total:150, advance:0, status:'active', notes:''});
+        DB.parked.push({id:'park-lnk15', ts:Date.now(), date:todayStr(), customerId:null, customerName:'', walkin:true, items:[{name:'LINK TEST UREA', qty:1, rate:150}], discount:0, discMode:'rs', method:'cash'});
+        migrateDB();
+      `);
+      const _sl15 = DBget().sales.find(x => x.id === 'sale-lnk15');
+      ok('v1.3.5 linking: sale items missing/invalid pid linked, stale name refreshed, ambiguous left',
+        _sl15.items[0].pid === 'prd-lnk15' && _sl15.items[0].name === 'Link Test Urea' &&
+        _sl15.items[1].pid === 'prd-lnk15' && _sl15.items[1].name === 'Link Test Urea' &&
+        _sl15.items[2].pid === 'prd-lnk15' && !_sl15.items[3].pid,
+        JSON.stringify(_sl15.items.map(it => [it.name, it.pid || null])));
+      ok('v1.3.5 linking: purchase/hold/parked items linked + name refreshed',
+        DBget().purchases.find(x => x.id === 'pur-lnk15').items[0].pid === 'prd-lnk15' &&
+        DBget().holds.find(x => x.id === 'hold-lnk15').items[0].pid === 'prd-lnk15' &&
+        DBget().parked.find(x => x.id === 'park-lnk15').items[0].pid === 'prd-lnk15' &&
+        DBget().parked.find(x => x.id === 'park-lnk15').items[0].name === 'Link Test Urea');
+
+      // ---- v1.3.5 full-app bug hunt fixes (money paths) ----
+      resetDB(); await loginAdmin();
+      window.eval(`
+        DB.products.push({id:'prd-ld15', name:'Landed Test', unit:'bag', cost:100, price:200, stock:0, batches:[], alertQty:1, active:true, ts:Date.now()});
+        DB.purchases.push({id:'pur-ld15', supplier:'Local', date:todayStr(), ts:Date.now(), status:'ordered', goodsTotal:1000, landed:100, total:1100, advance:1100, balance:0,
+          items:[{pid:'prd-ld15', name:'Landed Test', qty:10, recQty:0, unit:'bag', cost:100, amount:1000}]});
+        applyPurchaseStock(DB.purchases[0], i=>10, 'wh-shop');
+      `);
+      const _ld15 = DBget().products.find(p => p.id === 'prd-ld15');
+      ok('v1.3.5 landed cost per unit (10@100 + freight 100 = batch cost 110, stock value 1100)',
+        _ld15.batches[0].cost === 110 && _ld15.stock === 10, JSON.stringify(_ld15.batches));
+      window.eval(`
+        DB.products.push({id:'prd-bs15', name:'BatchSel Test', unit:'pcs', cost:100, price:300, stock:10, alertQty:1, active:true, ts:Date.now(),
+          batches:[{id:'bt-old15', qty:5, origQty:5, cost:100, date:'2026-01-01', ref:'opening balance', expiry:'2027-01-01', warehouseId:'wh-shop'},
+                   {id:'bt-new15', qty:5, origQty:5, cost:200, date:'2026-06-01', ref:'purchase', expiry:'2028-01-01', warehouseId:'wh-shop'}]});
+        newDraft();
+        draft.items=[{pid:'prd-bs15', name:'BatchSel Test', unit:'pcs', qty:2, rate:300, batchSel:'bt-new15'}];
+        draft.method='cash'; draft.tendered=600; draft.date=todayStr();
+        saveSale(false);
+      `);
+      const _bsSale = DBget().sales[0];
+      ok('v1.3.5 hand-picked batch honoured on save (cost 200, new batch consumed)',
+        _bsSale.items[0].cost === 200 && _bsSale.items[0].batches[0].bid === 'bt-new15',
+        JSON.stringify(_bsSale.items[0]));
+      window.eval(`
+        DB.suppliers.push({id:'sup-rn15', name:'Old Sup Name', phone:'', opening:0, ts:Date.now()});
+        DB.purchases.push({id:'pur-rn15', supplier:'Old Sup Name', date:todayStr(), ts:Date.now(), status:'received', goodsTotal:1000, landed:0, total:1000, advance:0, balance:1000, items:[]});
+        DB.payments.push({id:'pay-rn15', no:'RCPT-RN15', date:todayStr(), ts:Date.now(), type:'out', kind:'supplier', amount:400, method:'cash', status:'cleared', accountId:'sup-rn15', accountName:'Old Sup Name'});
+      `);
+      const _balBefore15 = window.supBalance(DBget().suppliers.find(x => x.id === 'sup-rn15'));
+      window.eval(`openSupplier('sup-rn15');`);
+      doc.getElementById('sup-name').value = 'New Sup Name';
+      window.eval(`saveSupplier('sup-rn15');`);
+      const _balAfter15 = window.supBalance(DBget().suppliers.find(x => x.id === 'sup-rn15'));
+      ok('v1.3.5 supplier rename keeps balance (600 before and after)',
+        _balBefore15 === 600 && _balAfter15 === 600, _balBefore15 + ' -> ' + _balAfter15);
+      window.eval(`newDraft(); draft.discMode='rs'; draft.discount=150;`);
+      ok('v1.3.5 discount clamped to subtotal, negative discount clamped to 0',
+        window.draftDisc(100) === 100 && (window.eval('draft.discount=-50;'), window.draftDisc(100) === 0));
+      window.eval(`
+        DB.products.push({id:'prd-ov15', name:'Oversell Test', unit:'pcs', cost:10, price:20, stock:5, alertQty:1, active:true, ts:Date.now(),
+          batches:[{id:'bt-ov15', qty:5, origQty:5, cost:10, date:'2026-01-01', ref:'opening balance', warehouseId:'wh-shop'}]});
+        newDraft();
+        draft.items=[{pid:'prd-ov15', name:'Oversell Test', unit:'pcs', qty:5, rate:20},{pid:'prd-ov15', name:'Oversell Test', unit:'pcs', qty:5, rate:20}];
+        draft.method='cash'; draft.tendered=200; draft.date=todayStr();
+        window.__salesBefore15 = DB.sales.length;
+        saveSale(false);
+      `);
+      ok('v1.3.5 duplicate lines cannot oversell (aggregate check)',
+        DBget().sales.length === window.__salesBefore15);
+      window.eval(`
+        DB.customers.push({id:'cus-wi15', name:'Walk-in', phone:'', village:'', opening:0, openingDir:'owed'});
+        DB.sales.push({id:'sale-wi15', no:'INV-WI15', date:todayStr(), ts:Date.now(), customerId:'cus-wi15', customerName:'Walk-in', walkin:false, items:[], subtotal:500, discount:0, total:500, paid:0, due:500, cashPaid:0, method:'credit', by:'admin'});
+        DB.sales.push({id:'sale-bk15', no:'INV-BK15', date:todayStr(), ts:Date.now(), customerId:null, customerName:'Walk-in', walkin:true, items:[], subtotal:1000, discount:0, total:1000, paid:1000, due:0, cashPaid:0, method:'bank', by:'admin'});
+      `);
+      ok('v1.3.5 totalUdhaar no double-count for customer named Walk-in',
+        window.totalUdhaar() === 500, 'udhaar=' + window.totalUdhaar());
+      const _bd15 = window.bandishData();
+      ok('v1.3.5 bandish counts bank sale + udhaar bana',
+        _bd15.bankSale >= 1000 && _bd15.credSale >= 500, JSON.stringify(_bd15));
+      window.eval(`
+        DB.customers.push({id:'cus-cc15', name:'Credit B', phone:'', village:'', opening:900, openingDir:'owed', creditLimit:1000});
+        DB.sales.push({id:'sale-cc15', no:'INV-CC15', date:todayStr(), ts:Date.now(), customerId:'cus-wi15', customerName:'Walk-in', walkin:false, items:[], subtotal:800, discount:0, total:800, paid:0, due:800, cashPaid:0, method:'credit', by:'admin'});
+      `);
+      const _cc15 = window.ctr_creditCheck('cus-cc15', 200, 'sale-cc15');
+      ok('v1.3.5 credit check exclude-sale only for same customer (after 1100, over)',
+        _cc15.after === 1100 && _cc15.over === true, JSON.stringify(_cc15));
+      ok('v1.3.5 mobile box CSS: overflow-wrap + control max-width + modal table scroll',
+        html.indexOf('.card,.stat,.panel,.modal-b{overflow-wrap:anywhere}') >= 0 &&
+        html.indexOf('select,input,textarea{max-width:100%}') >= 0 &&
+        html.indexOf('.inv-modal table{display:block') >= 0);
 
       // settings merge: custom category + shop identity + theme from remote
       window.eval(`

@@ -151,7 +151,10 @@ function wh_warehouseStats(wid){
   var prods=0, qty=0, val=0;
   DB.products.forEach(function(p){
     var q=wh_stockInWarehouse(p, wid);
-    if(q>1e-9){ prods++; qty+=q; val+=q*(Number(p.cost)||0); }
+    if(q>1e-9){ prods++; qty+=q;
+      /* v1.3.5: value is warehouse ki batches ki asal cost se — product ki
+         weighted avg cost se dono warehouses ki value barabar ho jati thi. */
+      (p.batches||[]).forEach(function(b){ if(wh_batchWarehouse(b)===wid) val+=(Number(b.qty)||0)*(Number(b.cost)||0); }); }
   });
   return {products:prods, qty:Math.round(qty*100)/100, value:Math.round(val)};
 }

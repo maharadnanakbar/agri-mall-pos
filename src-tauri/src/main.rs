@@ -186,6 +186,11 @@ fn win_is_maximized(window: Window) -> Result<bool, String> {
 
 #[tauri::command]
 fn win_start_dragging(window: Window) -> Result<(), String> {
+    // Maximized window par start_dragging Windows par no-op hai — pehle
+    // unmaximize karein, phir drag (v1.3.5: owner ka drag isi liye fail tha).
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
     window.start_dragging().map_err(|e| e.to_string())
 }
 

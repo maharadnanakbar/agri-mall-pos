@@ -580,8 +580,9 @@ function ac_dayBookData(date) {
   const pend = DB.payments.filter(p => p.date === date && p.status === "pending");
   return {
     date: date, events: evs,
-    cashSale: ac_sum(sales.filter(s => s.method !== "credit"), s => s.cashPaid),
-    creditSale: ac_sum(sales.filter(s => s.method === "credit"), s => s.total),
+    cashSale: ac_sum(sales, s => s.paid),
+    bankSale: ac_sum(sales, s => Math.max(0, (Number(s.paid) || 0) - (Number(s.cashPaid) || 0))),
+    creditSale: ac_sum(sales, s => Math.max(0, (Number(s.total) || 0) - (Number(s.paid) || 0))),
     cashReceived: ac_sum(sales, s => s.cashPaid),
     purchaseTotal: ac_sum(DB.purchases.filter(o => o.date === date), o => o.total),
     payIn: ac_sum(pays.filter(p => p.type === "in" && p.category !== "Dasti Advance"), p => p.amount),
@@ -680,10 +681,15 @@ function ac_stockValueAsOf(date) {
   DB.products.forEach(p => {
     let q = Number(p.stock) || 0;
     const nm = String(p.name || "").toLowerCase();
-    DB.sales.forEach(s => { if ((s.date || "") > date) (s.items || []).forEach(it => { if (it.pid === p.id || String(it.name || "").toLowerCase() === nm) q += Number(it.qty) || 0; }); });
+    /* v1.3.5: pid ho to sirf pid match — naam match duplicate-naam products
+       par sale double-count kar deta tha. Naam sirf pid-missing item par,
+       aur tab bhi sirf jab naam unique ho. */
+    const nameUnique = DB.products.filter(x => String(x.name || "").toLowerCase() === nm).length === 1;
+    const mine = it => it.pid ? it.pid === p.id : (nameUnique && String(it.name || "").toLowerCase() === nm);
+    DB.sales.forEach(s => { if ((s.date || "") > date) (s.items || []).forEach(it => { if (mine(it)) q += Number(it.qty) || 0; }); });
     DB.purchases.forEach(o => {
       if ((o.date || "") <= date || o.noStockAdd) return;
-      (o.items || []).forEach(it => { if (String(it.name || "").toLowerCase() === nm) q -= Number(it.recQty) || 0; });
+      (o.items || []).forEach(it => { if (mine(it)) q -= Number(it.recQty) || 0; });
     });
     /* Expired batches hold no saleable value: when batch detail exists,
        subtract the qty sitting in batches already expired as of `date`
@@ -723,6 +729,9 @@ function ac_trialBalance(date) {
   if (bank >= 0) push(debits, "Bank & Online balance (derived)", bank); else push(credits, "Bank & Online (overdrawn)", -bank);
   push(debits, "Stock at cost", stock);
   push(debits, "Customers — receivable (udhaar)", recv);
+  /* v1.3.5: walk-in due bhi receivable hai — pehle plug capital me chhup jata tha */
+  const walkinRecv = ac_sum(DB.sales.filter(x => !x.customerId && (x.date || "") <= date), x => Math.max(0, (Number(x.total) || 0) - (Number(x.paid) || 0)));
+  push(debits, "Walk-in — receivable", walkinRecv);
   push(debits, "Suppliers — advances paid", supAdv);
   if (dasti > 0) push(debits, "Dasti advance outstanding", dasti);
   else if (dasti < 0) push(credits, "Dasti advance (extra returned)", -dasti);
@@ -1006,11 +1015,17 @@ function ac_areaLedgerData() {
     const rs = groups[k];
     const recv = rs.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
     const pay = rs.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
-    return { area: ac_areaLabel(rs), key: k, rows: rs, total: rs.reduce((x, r) => x + r.balance, 0), recv: recv, pay: pay, net: recv - pay };
+    /* v1.3.5: Net me advances bhi — customer advance dena hai, supplier
+       advance lena hai; pehle dono ignore hote thay. */
+    const custAdv = rs.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, -r.balance), 0);
+    const supAdv = rs.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, -r.balance), 0);
+    return { area: ac_areaLabel(rs), key: k, rows: rs, total: rs.reduce((x, r) => x + r.balance, 0), recv: recv, pay: pay, custAdv: custAdv, supAdv: supAdv, net: (recv - custAdv) - (pay - supAdv) };
   }).sort((a, b) => b.total - a.total);
   const recvTotal = list.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, r.balance), 0);
   const payTotal = list.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, r.balance), 0);
-  return { groups: gList, total: list.reduce((x, r) => x + r.balance, 0), recv: recvTotal, pay: payTotal, net: recvTotal - payTotal, count: list.length, areas: areas };
+  const custAdvTotal = list.filter(r => r.type === "customer").reduce((x, r) => x + Math.max(0, -r.balance), 0);
+  const supAdvTotal = list.filter(r => r.type === "supplier").reduce((x, r) => x + Math.max(0, -r.balance), 0);
+  return { groups: gList, total: list.reduce((x, r) => x + r.balance, 0), recv: recvTotal, pay: payTotal, custAdv: custAdvTotal, supAdv: supAdvTotal, net: (recvTotal - custAdvTotal) - (payTotal - supAdvTotal), count: list.length, areas: areas };
 }
 function ac_areaSearch(el) { const pos = el.selectionStart; ac_areaQ = el.value; render(); keepSearchFocus("ac-area-search", pos); }
 function ac_vAreaLedger() {

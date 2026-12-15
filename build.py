@@ -180,6 +180,18 @@ html.mobile-pos .kbd-hint{display:none !important}
   #topbar{gap:6px}
   #view-title{font-size:15px}
   #statusbar{flex:0 0 auto;flex-wrap:wrap;height:auto;min-height:30px;gap:6px 12px;padding:6px 12px;font-size:11px}
+  /* v1.3.5 mobile box pass: har box/card/modal phone width me fit ho —
+     lambi product names/emails card se bahar na niklein, form controls
+     container se zyada chaure na hon, modal tables apne box me scroll hon. */
+  img{max-width:100%}
+  .card,.stat,.panel,.modal-b{overflow-wrap:anywhere}
+  .stat .val{overflow-wrap:anywhere}
+  select,input,textarea{max-width:100%}
+  .toolbar>*{min-width:0}
+  .toolbar select{flex:1 1 160px}
+  .inv-modal table{display:block;max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .modal{max-width:100%}
+  .dset-ctl input,.dset-ctl select{max-width:100%}
 }
 </style>
 """
@@ -200,7 +212,7 @@ STATUSBAR_HTML = """
   <span id="st-drive">Drive: —</span>
   <span class="sp"></span>
   <span id="st-clock"></span>
-  <span>Agri Mall POS • __APP_VERSION__</span>
+  <span id="st-ver">Agri Mall POS • __APP_VERSION__</span>
 </div>
 """
 
@@ -229,16 +241,42 @@ function updateMaxIcon(){
 }
 document.addEventListener('dblclick', function(e){
   var tb = e.target.closest && e.target.closest('#topbar');
-  if(tb && !e.target.closest('button') && !e.target.closest('input')) window.tauriMaxToggle();
+  if(tb && !e.target.closest('button, input, select, textarea, a')) window.tauriMaxToggle();
 });
-/* --- Window drag (v1.3.2): data-tauri-drag-region hit-testing is unreliable
-   on some PCs when the topbar is packed with buttons, so start the drag
-   explicitly via the Rust command. Same target guard as dblclick above. --- */
-document.addEventListener('mousedown', function(e){
-  if(e.button !== 0) return;
-  var tb = e.target.closest && e.target.closest('#topbar');
-  if(tb && !e.target.closest('button, input, select, textarea, a')) invoke('win_start_dragging').catch(function(){});
-});
+/* --- Window drag (v1.3.2, hardened v1.3.5): data-tauri-drag-region
+   hit-testing is unreliable on some PCs when the topbar is packed with
+   buttons, so start the drag explicitly via the Rust command (which now
+   unmaximizes first — start_dragging on a maximized window is a no-op on
+   Windows, the likely reason drag still failed for the owner).
+   Drag zones: topbar, sidebar brand header, statusbar — teeno ke
+   non-interactive hisse. pointerdown + mousedown dono sunte hain (kuch
+   WebView builds me aik miss ho sakta hai), 400ms dedupe ke saath taake
+   drag do dafa start na ho. Mobile par invoke reject hota hai, catch hai. --- */
+var _dragLast = 0;
+function _tryDrag(e){
+  if(e.button !== undefined && e.button !== 0) return;
+  if(!e.target || !e.target.closest) return;
+  var zone = e.target.closest('#topbar, .side-brand, #statusbar');
+  if(!zone) return;
+  if(e.target.closest('button, input, select, textarea, a, label')) return;
+  var now = Date.now();
+  if(now - _dragLast < 400) return;
+  _dragLast = now;
+  invoke('win_start_dragging').catch(function(){});
+}
+document.addEventListener('pointerdown', _tryDrag);
+document.addEventListener('mousedown', _tryDrag);
+/* --- Mobile version label (v1.3.5): statusbar label build-time par
+   "-desktop" bake hota hai aur wahi file APK me jati hai, is liye phone
+   par bhi "-desktop" dikhta tha. Mobile bridge __MOBILE_POS__ set karta
+   hai — us ki mojoodgi me label "-mobile" kar dein. --- */
+function _fixVerLabel(){
+  var el = document.getElementById('st-ver');
+  if(el && window.__MOBILE_POS__) el.textContent = 'Agri Mall POS \u2022 v' + window.__MOBILE_POS__ + '-mobile';
+}
+_fixVerLabel();
+window._fixVerLabel = _fixVerLabel;
+document.addEventListener('DOMContentLoaded', _fixVerLabel);
 /* --- Live DB persistence to disk (Fix: restart par sales ghaib) --- */
 var localSaveT = null;
 function scheduleLocalSave(){
@@ -457,11 +495,11 @@ window.enhanceExpiryCard = function(){
     var expired = [], soon = [];
     (DB.products||[]).forEach(function(p){
       (p.batches||[]).forEach(function(b, bi){
-        if(!b || !b.exp) return;
+        if(!b || !b.expiry) return;
         if(Number(b.qty||0) <= 0) return;
-        var d = new Date(String(b.exp).slice(0,10)+'T00:00:00'); if(isNaN(d)) return;
+        var d = new Date(String(b.expiry).slice(0,10)+'T00:00:00'); if(isNaN(d)) return;
         var days = Math.round((d-today)/86400000);
-        var rec = {p:p.name||'', bi:bi+1, exp:String(b.exp).slice(0,10), qty:b.qty, days:days};
+        var rec = {p:p.name||'', bi:bi+1, exp:String(b.expiry).slice(0,10), qty:b.qty, days:days};
         if(days < 0) expired.push(rec); else if(days <= 90) soon.push(rec);
       });
     });

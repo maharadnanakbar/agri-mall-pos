@@ -133,7 +133,7 @@ const D5 = fmtD(new Date(Date.now() + 5 * 86400000));
     ok('day book D0 closing cash = 500', db0.closingCash === 500, 'got ' + db0.closingCash);
     ok('day book D0 has 4 events (2 sales + 2 payments)', db0.events.length === 4, 'got ' + db0.events.length);
     const db1 = ev('ac_dayBookData("' + D1 + '")');
-    ok('day book D1 credit sale = 3000, purchase = 5000', db1.creditSale === 3000 && db1.purchaseTotal === 5000);
+    ok('day book D1 credit sale = 1000 (udhaar bana, v1.3.5), purchase = 5000', db1.creditSale === 1000 && db1.purchaseTotal === 5000, 'got ' + db1.creditSale);
     ok('day book D1 payIn excludes Dasti return (1000)', db1.payIn === 1000, 'got ' + db1.payIn);
     ok('day book D1 closing cash = 500', db1.closingCash === 500, 'got ' + db1.closingCash);
 
