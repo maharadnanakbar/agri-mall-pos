@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.3: dynamic statusbar version
-    ok('statusbar shows v1.3.5-desktop', html.indexOf('v1.3.5-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.6-desktop', html.indexOf('v1.3.6-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -913,7 +913,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     eq(used[1].bid, 'bt-new', 'second consumed should be earliest expiry (bt-new, +10d)');
     eq(used[1].qty, 5, 'second take qty');
     eq(B(p, 'bt-new').qty, 5, 'bt-new remainder');
-    assert(!B(p, 'bt-noexp'), 'emptied undated batch not removed');
+    assert(B(p, 'bt-noexp') && B(p, 'bt-noexp').qty === 0, 'v1.3.6: emptied batch retained at qty 0 (sync resurrection guard)');
     eq(B(p, 'bt-old').qty, 10, 'later-expiry batch untouched');
   });
 
@@ -2874,8 +2874,9 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
         dupA14.no === 'INV-20261110-0007' && dupB14.no !== 'INV-20261110-0007',
         'a=' + dupA14.no + ' b=' + dupB14.no);
 
-      // ---- v1.3.5 stock audit: document (noStockAdd) purchase wale
-      // products par jhoota diff aata tha (9 live products) ----
+      // ---- stock audit: v1.3.5 reconstruction ghalat thi (owner ne reject
+      // ki: "vertex ka stock 11 q kr diya"); v1.3.6 HONEST audit — sirf asal
+      // entries, farq saaf dikhe ----
       resetDB(); await loginAdmin();
       const _t15 = Date.now();
       window.eval(`
@@ -2890,46 +2891,201 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
         DB.products.push({id:'prd-nor15', name:'Normal Test', unit:'bag', cost:100, price:150, stock:7, batches:[{id:'bt-nor15', qty:7, origQty:10, cost:100, date:'2026-10-01', ref:'purchase'}], alertQty:2, active:true, ts:${_t15}});
         DB.purchases.push({id:'pur-nor15', supplier:'Local', date:'2026-10-01', ts:${_t15}, status:'received', total:1000, items:[{pid:'prd-nor15', name:'Normal Test', qty:10, recQty:10, cost:100, amount:1000}]});
         DB.sales.push({id:'sale-nor15', no:'INV-NOR-A', date:'2026-11-02', ts:${_t15}, customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-nor15', name:'Normal Test', qty:3, rate:150, cost:100, amount:450}], subtotal:450, discount:0, total:450, paid:450, due:0, cashPaid:450, method:'cash', by:'admin'});
-        DB.products.push({id:'prd-mix15', name:'Mix Test', unit:'pcs', cost:10, price:20, stock:12, batches:[{id:'bt-mix15', qty:12, origQty:20, cost:10, date:'2026-09-01', ref:'opening balance'}], alertQty:2, active:true, ts:${_t15}});
+        DB.products.push({id:'prd-mix15', name:'Mix Test', unit:'pcs', cost:10, price:20, stock:12, batches:[{id:'bt-mix15', qty:2, origQty:10, cost:10, date:'2026-09-01', ref:'opening balance'},{id:'bt-mix15b', qty:10, origQty:10, cost:10, date:'2026-10-15', ref:'purchase Local'}], alertQty:2, active:true, ts:${_t15}});
         DB.purchases.push({id:'pur-mix15a', supplier:'Local', date:'2026-09-01', ts:${_t15}, status:'received', noStockAdd:true, total:100, items:[{pid:'prd-mix15', name:'Mix Test', qty:10, recQty:10, cost:10, amount:100}]});
         DB.purchases.push({id:'pur-mix15b', supplier:'Local', date:'2026-10-15', ts:${_t15}, status:'received', total:100, items:[{pid:'prd-mix15', name:'Mix Test', qty:10, recQty:10, cost:10, amount:100}]});
         DB.sales.push({id:'sale-mix15', no:'INV-MIX-A', date:'2026-11-03', ts:${_t15}, customerId:'', customerName:'Walk-in', walkin:true, items:[{pid:'prd-mix15', name:'Mix Test', qty:8, rate:20, cost:10, amount:160}], subtotal:160, discount:0, total:160, paid:160, due:0, cashPaid:160, method:'cash', by:'admin'});
       `);
       const aVtx15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-vtx15'));
-      ok('v1.3.5 audit Vertex-like doc product diff 0 (doc 5, sold 5, adjustOut 4, stock 2)',
-        aVtx15.diff === 0 && aVtx15.expected === 2 && aVtx15.totalIn - aVtx15.totalOut === 2,
+      ok('v1.3.6 honest audit Vertex: IN 5 OUT 5 Expected 0 Actual 2 Diff 2 (koi invented opening nahi)',
+        aVtx15.totalIn === 5 && aVtx15.totalOut === 5 && aVtx15.expected === 0 && aVtx15.actual === 2 && aVtx15.diff === 2 && aVtx15.overIn === false,
         JSON.stringify(aVtx15));
       const aOni15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-oni15'));
-      ok('v1.3.5 audit Onion-like doc product diff 0 (doc 1000, sold 1000, stock 35)',
+      ok('v1.3.6 honest audit Onion-like: opening origQty 1035 asal IN, doc dobara nahi gina, diff 0',
         aOni15.diff === 0 && aOni15.expected === 35 && aOni15.totalIn === 1035 && aOni15.totalOut === 1000,
         JSON.stringify(aOni15));
       const aNor15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-nor15'));
-      ok('v1.3.5 audit normal product unchanged (IN 10, OUT 3, stock 7, diff 0)',
+      ok('v1.3.6 honest audit normal product (IN 10, OUT 3, stock 7, diff 0)',
         aNor15.diff === 0 && aNor15.totalIn === 10 && aNor15.totalOut === 3 && aNor15.expected === 7,
         JSON.stringify(aNor15));
       const aMix15 = window.stockAudit(DBget().products.find(p => p.id === 'prd-mix15'));
-      ok('v1.3.5 audit doc+normal purchase mix diff 0 (doc 10 + normal 10, sold 8, stock 12)',
+      ok('v1.3.6 honest audit doc+normal mix: opening 10 + purchase 10, doc dobara nahi, diff 0',
         aMix15.diff === 0 && aMix15.totalIn === 20 && aMix15.totalOut === 8 && aMix15.expected === 12,
         JSON.stringify(aMix15));
       window.eval('auditPid="prd-vtx15"; auditQ="";');
       const auditDetail15 = window.vStockAudit();
       ok('v1.3.5 audit header Edit Product button, no literal ${ text',
         auditDetail15.indexOf('Edit Product') >= 0 && auditDetail15.indexOf('${isAdmin') < 0);
-      ok('v1.3.5 audit detail shows document record + adjustment rows',
-        auditDetail15.indexOf('document record') >= 0 && auditDetail15.indexOf('Stock adjustment') >= 0);
+      ok('v1.3.6 audit detail shows document record + adjustment record + farq warning',
+        auditDetail15.indexOf('document record') >= 0 && auditDetail15.indexOf('Stock adjustment record') >= 0 && auditDetail15.indexOf('Farq 2') >= 0);
       const balCells15 = [...auditDetail15.split('All Products Summary')[0].matchAll(/<td class="num"><b>([\d,.-]+)<\/b><\/td>/g)].map(m => m[1]);
-      ok('v1.3.5 audit detail running balance ends at actual stock 2',
-        balCells15.length > 0 && balCells15[balCells15.length - 1] === '2',
+      ok('v1.3.6 audit detail running balance ends at Expected 0 (asal entries ka hisaab)',
+        balCells15.length > 0 && balCells15[balCells15.length - 1] === '0',
         'balances=' + balCells15.join(','));
       window.eval('auditPid="";');
+
+      // ---- v1.3.6: exact-qty batch deduction + sync resurrection ----
+      // Owner case: Vertex batch qty 2, sale qty 2 — batch delete ho jata tha,
+      // sync merge doosri copy se qty 2 wali batch wapas le aata tha, stock
+      // resurrect. Ab zero-qty batch record rehta hai.
+      const _res16 = window.eval(`(function(){
+        const older={id:'prd-res16',name:'Res Test',unit:'packet',cost:100,price:150,stock:2,active:true,ts:1000,
+          batches:[{id:'bt-res16',qty:2,origQty:5,cost:100,date:'2026-10-05',ref:'opening balance'}]};
+        const newer=JSON.parse(JSON.stringify(older)); newer.ts=2000;
+        const used=consumeFIFO(newer,2,'');
+        const afterConsume={stock:newer.stock,batches:newer.batches.map(b=>b.id+':'+b.qty),usedQty:used.reduce((a,u)=>a+u.qty,0)};
+        const merged=mergeProductRecords(older,newer);
+        const mergedRev=mergeProductRecords(newer,older);
+        return {afterConsume:afterConsume,mergedStock:merged.stock,mergedRevStock:mergedRev.stock,
+          mergedBatches:merged.batches.map(b=>b.id+':'+b.qty)};
+      })()`);
+      ok('v1.3.6 exact-qty batch sale deducts to stock 0, zero batch retained',
+        _res16.afterConsume.stock===0 && _res16.afterConsume.usedQty===2 && _res16.afterConsume.batches.join(',')==='bt-res16:0',
+        JSON.stringify(_res16));
+      ok('v1.3.6 sync merge does NOT resurrect consumed batch (both directions)',
+        _res16.mergedStock===0 && _res16.mergedRevStock===0,
+        JSON.stringify(_res16));
+
+      // ---- v1.3.6: stock adjust 2->0 waqai apply ho, adjustOut aik dafa ----
+      window.eval(`
+        DB.products.push({id:'prd-adj16',name:'Adj Test',unit:'packet',cost:1850,price:2550,stock:2,adjustOut:4,batches:[{id:'bt-adj16',qty:2,origQty:5,cost:1850,date:'2026-10-05',ref:'opening balance'}],alertQty:2,active:true,ts:Date.now()});
+        DB.purchases.push({id:'pur-adj16',supplier:'Agri Friend International',date:'2026-09-12',ts:Date.now(),status:'received',noStockAdd:true,total:9250,items:[{pid:'prd-adj16',name:'Adj Test',qty:5,recQty:5,cost:1850,amount:9250}]});
+        DB.sales.push({id:'sale-adj16',no:'INV-ADJ-A',date:'2026-12-08',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-adj16',name:'Adj Test',qty:5,rate:1850,cost:1850,amount:9250}],subtotal:9250,discount:0,total:9250,paid:9250,due:0,cashPaid:9250,method:'cash',by:'admin'});
+      `);
+      window.adjustStock('prd-adj16');
+      doc.getElementById('adj-qty').value='0';
+      window.doAdjust('prd-adj16');
+      const _adj16=DBget().products.find(x=>x.id==='prd-adj16');
+      ok('v1.3.6 doAdjust 2->0 applies to stock+batch, adjustOut recorded once',
+        _adj16.stock===0 && _adj16.batches[0].qty===0 && _adj16.adjustOut===6,
+        JSON.stringify(_adj16));
+      const _aAdj16=window.stockAudit(_adj16);
+      ok('v1.3.6 after adjust Vertex-like audit diff 0 (IN 5 OUT 5 Actual 0)',
+        _aAdj16.totalIn===5 && _aAdj16.totalOut===5 && _aAdj16.actual===0 && _aAdj16.diff===0,
+        JSON.stringify(_aAdj16));
+
+      // ---- v1.3.6: stock purchase se zyada — adjust guard + audit flag ----
+      window.eval('window.__confirm16=[]; window.confirm=function(m){window.__confirm16.push(m);return false;};');
+      window.adjustStock('prd-adj16');
+      doc.getElementById('adj-qty').value='9';
+      window.doAdjust('prd-adj16');
+      const _adj16b=DBget().products.find(x=>x.id==='prd-adj16');
+      ok('v1.3.6 adjust above IN (9 > 5) warns and cancel blocks it',
+        _adj16b.stock===0 && window.eval('window.__confirm16.length')===1 &&
+        String(window.eval('window.__confirm16[0]')).indexOf('purchase/opening se zyada')>=0,
+        'stock='+_adj16b.stock);
+      window.eval('window.confirm=function(){return true;};');
+      window.adjustStock('prd-adj16');
+      doc.getElementById('adj-qty').value='9';
+      window.doAdjust('prd-adj16');
+      const _adj16c=DBget().products.find(x=>x.id==='prd-adj16');
+      const _aOver16=window.stockAudit(_adj16c);
+      ok('v1.3.6 owner confirm par adjust above IN ho sakta hai, audit flag lagta hai',
+        _adj16c.stock===9 && _aOver16.overIn===true,
+        'stock='+_adj16c.stock+' audit='+JSON.stringify(_aOver16));
+      window.eval('auditPid="prd-adj16"; auditQ="";');
+      const _overHtml16=window.vStockAudit();
+      ok('v1.3.6 audit detail+summary stock>IN warning dikhata hai',
+        _overHtml16.indexOf('Stock purchase/opening se zyada hai')>=0 && _overHtml16.indexOf('stock purchase se zyada')>=0);
+      window.eval('auditPid=""; window.confirm=function(){return true;};');
+
+      // ---- v1.3.6: Lambda-like reversal batch record-only (asal data Methra/Shaljam se sabit) ----
+      window.eval(`
+        DB.products.push({id:'prd-lam16',name:'Lambda Test',unit:'bottle',cost:100,price:150,stock:37,batches:[{id:'bt-lam16a',qty:36,origQty:40,cost:100,date:'2026-10-05',ref:'opening balance'},{id:'bt-lam16b',qty:1,origQty:1,cost:100,date:'2026-11-24',ref:'sale INV-20261004-0007 reversal'}],alertQty:2,active:true,ts:Date.now()});
+        DB.purchases.push({id:'pur-lam16',supplier:'Local',date:'2026-10-01',ts:Date.now(),status:'received',noStockAdd:true,total:4000,items:[{pid:'prd-lam16',name:'Lambda Test',qty:40,recQty:40,cost:100,amount:4000}]});
+        DB.sales.push({id:'sale-lam16',no:'INV-LAM-A',date:'2026-11-01',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-lam16',name:'Lambda Test',qty:4,rate:150,cost:100,amount:600}],subtotal:600,discount:0,total:600,paid:600,due:0,cashPaid:600,method:'cash',by:'admin'});
+      `);
+      const _aLam16=window.stockAudit(DBget().products.find(x=>x.id==='prd-lam16'));
+      ok('v1.3.6 Lambda-like audit IN 40 OUT 4 Expected 36 Actual 37 Diff 1 (reversal record-only, invented IN nahi)',
+        _aLam16.totalIn===40 && _aLam16.totalOut===4 && _aLam16.expected===36 && _aLam16.actual===37 && _aLam16.diff===1,
+        JSON.stringify(_aLam16));
+
+      // ---- v1.3.6 sweep: hold reservation flag (reload par phantom stock) ----
+      const _hold16=window.eval(`(function(){
+        DB.products.push({id:'prd-hold16',name:'Hold Test',unit:'bag',cost:100,price:150,stock:10,batches:[{id:'bt-hold16',qty:10,origQty:10,cost:100,date:'2026-12-01',ref:'purchase Local'}],alertQty:2,active:true,ts:Date.now()});
+        DB.holds.push({id:'hold-16',date:'2026-12-15',ts:Date.now(),customerId:null,customerName:'Walk-in',items:[{pid:'prd-hold16',name:'Hold Test',qty:4,unit:'bag',rate:150,amount:600}],subtotal:600,discount:0,total:600,advance:0,status:'active',stockDeducted:false,advancePayId:null});
+        migrateDB();
+        const h=DB.holds.find(x=>x.id==='hold-16');
+        const p=DB.products.find(x=>x.id==='prd-hold16');
+        return {flag:h.stockDeducted, held:heldQty(p.id), avail:availStock(p)};
+      })()`);
+      ok('v1.3.6 hold reservation survives migrateDB (held 4, avail 6, no phantom)',
+        _hold16.flag===false && _hold16.held===4 && _hold16.avail===6, JSON.stringify(_hold16));
+
+      // ---- v1.3.6 sweep: purchase return ke baad re-receive free stock nahi ----
+      const _pret16=window.eval(`(function(){
+        DB.products.push({id:'prd-pret16',name:'Pret Test',unit:'bag',cost:100,price:150,stock:6,batches:[{id:'bt-pret16',qty:6,origQty:10,cost:100,date:'2026-12-01',ref:'purchase Local'}],alertQty:2,active:true,ts:Date.now()});
+        const o={id:'pur-pret16',supplier:'Local',date:'2026-12-01',ts:Date.now(),status:'partial',total:600,goodsTotal:600,landed:0,advance:0,balance:600,
+          items:[{pid:'prd-pret16',name:'Pret Test',qty:10,recQty:6,returnedQty:4,cost:100,amount:600,unit:'bag',batchIds:[{bid:'bt-pret16',qty:6}]}]};
+        DB.purchases.push(o);
+        const any=applyPurchaseStock(o,()=>4);
+        const p=DB.products.find(x=>x.id==='prd-pret16');
+        return {any:any, stock:p.stock, recQty:o.items[0].recQty};
+      })()`);
+      ok('v1.3.6 returned qty dobara receive nahi hoti (free stock band)',
+        _pret16.stock===6 && _pret16.recQty===6, JSON.stringify(_pret16));
+
+      // ---- v1.3.6 sweep: unit mismatch par any=false (purchase lock nahi) ----
+      const _unit16=window.eval(`(function(){
+        DB.products.push({id:'prd-unit16',name:'Unit Test',unit:'packet',cost:100,price:150,stock:0,batches:[],alertQty:2,active:true,ts:Date.now()});
+        const o={id:'pur-unit16',supplier:'Local',date:'2026-12-01',ts:Date.now(),status:'ordered',total:1000,goodsTotal:1000,landed:0,
+          items:[{pid:'prd-unit16',name:'Unit Test',qty:10,recQty:0,cost:100,amount:1000,unit:'bag'}]};
+        DB.purchases.push(o);
+        const any=applyPurchaseStock(o,()=>10);
+        return {any:any, recQty:o.items[0].recQty};
+      })()`);
+      ok('v1.3.6 unit mismatch receive nahi, any=false',
+        _unit16.any===false && _unit16.recQty===0, JSON.stringify(_unit16));
+
+      // ---- v1.3.6 sweep: merge name collision + transfer repoint ----
+      const _merge16=window.eval(`(function(){
+        DB.products.push({id:'prd-mg16a',name:'Mg A',unit:'bag',cost:100,price:150,stock:1,batches:[{id:'bt-mg16a',qty:1,origQty:1,cost:100,date:'2026-12-01',ref:'purchase'}],alertQty:2,active:true,ts:Date.now()});
+        DB.products.push({id:'prd-mg16b',name:'Mg B',unit:'bag',cost:100,price:150,stock:1,batches:[{id:'bt-mg16b',qty:1,origQty:1,cost:100,date:'2026-12-01',ref:'purchase'}],alertQty:2,active:true,ts:Date.now()});
+        DB.products.push({id:'prd-mg16c',name:'Mg Other',unit:'bag',cost:100,price:150,stock:0,batches:[],alertQty:2,active:true,ts:Date.now()});
+        const bad=mergeProducts('prd-mg16a','prd-mg16b','Mg Other');
+        DB.stockTransfers=DB.stockTransfers||[];
+        DB.stockTransfers.push({id:'tr-16',productId:'prd-mg16a',productName:'Mg A',qty:1,ts:1});
+        const good=mergeProducts('prd-mg16a','prd-mg16b','Mg AB');
+        const tr=DB.stockTransfers.find(x=>x.id==='tr-16');
+        return {badOk:bad.ok, goodOk:good.ok, trPid:tr.productId};
+      })()`);
+      ok('v1.3.6 merge name collision blocked, transfer repointed',
+        _merge16.badOk===false && _merge16.goodOk===true && _merge16.trPid==='prd-mg16b', JSON.stringify(_merge16));
+
+      // ---- v1.3.6 sweep: low stock sellable qty (expired stock alert) ----
+      const _low16=window.eval(`(function(){
+        DB.products.push({id:'prd-low16',name:'Low Test',unit:'bag',cost:100,price:150,stock:10,batches:[{id:'bt-low16',qty:10,origQty:10,cost:100,date:'2026-01-01',ref:'purchase',expiry:'2026-06-01'}],alertQty:5,active:true,ts:Date.now()});
+        const p=DB.products.find(x=>x.id==='prd-low16');
+        return {sellable:wh_sellableQty(p)};
+      })()`);
+      ok('v1.3.6 expired-only stock sellable 0 (low-stock alert ayega)',
+        _low16.sellable===0, JSON.stringify(_low16));
+
+      // ---- v1.3.6 sweep money: mergePick future-ts, aliases union, no-batch stock ----
+      const _mp16=window.eval(`(function(){
+        const future={id:'x',ts:Date.now()+10*365*86400000,name:'Future'};
+        const normal={id:'x',ts:Date.now()+60000,name:'Normal'};
+        const pick=mergePick(future,normal);
+        const a={id:'prd-al16',name:'Al',unit:'bag',stock:50,batches:[],aliases:['Old Name'],ts:1000};
+        const b={id:'prd-al16',name:'Al',unit:'bag',stock:50,batches:[],aliases:['Older Name'],ts:2000};
+        const m=mergeProductRecords(a,b);
+        return {pick:pick.name, stock:m.stock, aliases:m.aliases.sort().join(',')};
+      })()`);
+      ok('v1.3.6 mergePick future-ts clamp + aliases union + no-batch stock mehfooz',
+        _mp16.stock===50 && _mp16.aliases==='Old Name,Older Name', JSON.stringify(_mp16));
+
+      // ---- v1.3.6 sweep money: backdated invoice number entry date se ----
+      const _inv16=window.eval(`nextInvoiceNo('2026-12-08')`);
+      ok('v1.3.6 backdated sale invoice number sale date se banta hai',
+        _inv16.indexOf('20261208')>=0, _inv16);
 
       // ---- v1.3.5 mobile label + window drag + mobile box CSS ----
       ok('v1.3.5 statusbar version span has id for mobile label', html.indexOf('id="st-ver"') >= 0);
       ok('v1.3.5 bridge relabels statusbar to -mobile when __MOBILE_POS__',
         html.indexOf('_fixVerLabel') >= 0 && html.indexOf("'-mobile'") >= 0);
-      window.eval('window.__MOBILE_POS__ = "1.3.5"; _fixVerLabel();');
-      ok('v1.3.5 mobile label shows v1.3.5-mobile',
-        doc.getElementById('st-ver').textContent.indexOf('v1.3.5-mobile') >= 0,
+      window.eval('window.__MOBILE_POS__ = "1.3.6"; _fixVerLabel();');
+      ok('v1.3.5 mobile label shows v1.3.6-mobile',
+        doc.getElementById('st-ver').textContent.indexOf('v1.3.6-mobile') >= 0,
         doc.getElementById('st-ver').textContent);
       window.eval('delete window.__MOBILE_POS__;');
       ok('v1.3.5 drag handler covers topbar + side-brand + statusbar, pointerdown+mousedown',

@@ -107,6 +107,9 @@ var License = (function(){
     // made graceLocked false and let it bill forever offline. 0 grace days
     // left locks billing; data stays viewable.
     if(!lc) return 0;
+    // v1.3.6: future lastCheck (2084 clock jump) clamp — warna grace kabhi
+    // khatam nahi hoti aur recheck kabhi nahi chalta.
+    if(lc > Date.now()) lc = Date.now();
     return Math.max(0, 7 - Math.floor((Date.now() - lc) / 86400000));
   }
   function getStatus(){

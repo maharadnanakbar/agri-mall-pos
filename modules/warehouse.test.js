@@ -270,7 +270,7 @@ function eq(a, b, msg){ if (a !== b) throw new Error((msg || '') + ' expected ' 
     assert(r.ok, 'reverse failed: ' + r.msg);
     const p = P('prd-batchlink');
     eq(B(p, 'bt-bl1').qty, 20, 'source batch not restored');
-    assert(!p.batches.find(b => b.id === orig.destBatchId), 'dest batch still exists after reverse');
+    assert(B(p, orig.destBatchId) && B(p, orig.destBatchId).qty === 0, 'v1.3.6: dest batch retained at qty 0 after reverse (sync resurrection guard)');
     eq(p.stock, 20, 'total stock changed by reverse');
     const rev = r.transfer;
     eq(rev.reverses, orig.id, 'reversal does not link the original');
@@ -340,7 +340,7 @@ function eq(a, b, msg){ if (a !== b) throw new Error((msg || '') + ' expected ' 
     eq(used[1].qty, 5, 'second take qty');
     eq(B(p, 'bt-old').qty, 10, 'bt-old remainder');
     eq(B(p, 'bt-new').qty, 5, 'bt-new remainder');
-    assert(!B(p, 'bt-noexp'), 'emptied undated batch not removed');
+    assert(B(p, 'bt-noexp') && B(p, 'bt-noexp').qty === 0, 'v1.3.6: emptied undated batch retained at qty 0 (sync resurrection guard)');
   });
 
   test('FEFO v1.3.1 KAALI case: old undated batch sells before new cheap dated batch', () => {

@@ -904,10 +904,10 @@ def main():
         'const recent = DB.sales.slice().sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.no||"").localeCompare(a.no||""))).slice(0,((DB.settings&&DB.settings.dashRecentCount)||8));', 1)
 
     # 5c. low-stock threshold default (Sale OFF products never count as low stock)
-    old_low = "const low = DB.products.filter(p=>p.active!==false && (Number(p.stock)||0) <= (Number(p.alertQty)||0));"
+    old_low = "const low = DB.products.filter(p=>p.active!==false && wh_sellableQty(p) <= (Number(p.alertQty)||0));"
     assert old_low in html, "low line not found"
     html = html.replace(old_low,
-        "const low = DB.products.filter(p=>p.active!==false && (Number(p.stock)||0) <= (Number(p.alertQty)||((DB.settings&&DB.settings.dashLowThreshold)||0)));", 1)
+        "const low = DB.products.filter(p=>p.active!==false && wh_sellableQty(p) <= (Number(p.alertQty)||((DB.settings&&DB.settings.dashLowThreshold)||0)));", 1)
 
     # (5d removed — card visibility is handled at runtime by label matching in the
     # bridge; build-time tagging proved fragile across views sharing .stat cards)

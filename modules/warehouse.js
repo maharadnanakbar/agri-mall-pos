@@ -221,10 +221,11 @@ function wh_consumeFEFO(p, qty, preferBid, opts){
   ensureBatches(p);
   opts = opts || {};
   var includeExpired = !!opts.includeExpired;
+  var includeInactive = !!opts.includeInactive;
   var rem = Math.round(Number(qty)*100)/100;
   var used = [];
   var eligible = (p.batches||[]).filter(function(b){
-    return (Number(b.qty)||0) > 1e-9 && (includeExpired || !wh_isExpired(b)) && wh_warehouseActive(wh_batchWarehouse(b));
+    return (Number(b.qty)||0) > 1e-9 && (includeExpired || !wh_isExpired(b)) && (includeInactive || wh_warehouseActive(wh_batchWarehouse(b)));
   });
   eligible.sort(wh_fefoSort);
   var takeFrom=function(b){
@@ -240,7 +241,10 @@ function wh_consumeFEFO(p, qty, preferBid, opts){
     if(pref) takeFrom(pref);
   }
   for(var i=0;i<eligible.length;i++){ if(rem<=1e-9) break; takeFrom(eligible[i]); }
-  p.batches=p.batches.filter(function(b){ return (Number(b.qty)||0)>1e-9; });
+  /* v1.3.6: zero-qty batch DELETE nahi karte — batch gayab ho to sync merge
+     doosri device/server copy se purani qty wali batch wapas le aata hai aur
+     bika hua stock resurrect ho jata hai (Vertex 5 bike, stock 2 reh gaya).
+     Zero batch record rehta hai; sellable/display qty>0 par filter karte hain. */
   syncStockFromBatches(p);
   return used;
 }
@@ -338,7 +342,7 @@ function wh_transferStock(productId, batchId, fromWid, toWid, qty, note){
     ref:"transfer from "+wh_warehouseName(fromWid), expiry:b.expiry||"", batchNo:b.batchNo||"",
     mfg:b.mfg||"", warehouseId:toWid};
   p.batches.push(nb);
-  p.batches=p.batches.filter(function(x){ return (Number(x.qty)||0)>1e-9; });
+  /* v1.3.6: zero-qty batch rakhein (sync resurrection rokne ke liye). */
   p.batches.sort(function(x,y){ return (x.date||"")<(y.date||"")?-1:((x.date||"")>(y.date||"")?1:0); });
   syncStockFromBatches(p); // bumps p.ts, recomputes stock + weighted cost
   wh_movePurchaseBatchRef(p.id, b.id, nb.id, qty); // M-M6: purchase batchIds move with the stock
@@ -393,7 +397,7 @@ function wh_reverseTransfer(transferId){
     src.expiry=dest.expiry||""; src.mfg=dest.mfg||"";
     p.batches.push(src);
   }
-  p.batches=p.batches.filter(function(x){ return (Number(x.qty)||0)>1e-9; });
+  /* v1.3.6: zero-qty batch rakhein (sync resurrection rokne ke liye). */
   p.batches.sort(function(x,y){ return (x.date||"")<(y.date||"")?-1:((x.date||"")>(y.date||"")?1:0); });
   syncStockFromBatches(p);
   wh_movePurchaseBatchRef(p.id, dest.id, src.id, qty); // M-M6: linkage moves back too
