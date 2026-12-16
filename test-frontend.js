@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.3: dynamic statusbar version
-    ok('statusbar shows v1.3.6-desktop', html.indexOf('v1.3.6-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.7-desktop', html.indexOf('v1.3.7-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -2917,7 +2917,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('v1.3.5 audit header Edit Product button, no literal ${ text',
         auditDetail15.indexOf('Edit Product') >= 0 && auditDetail15.indexOf('${isAdmin') < 0);
       ok('v1.3.6 audit detail shows document record + adjustment record + farq warning',
-        auditDetail15.indexOf('document record') >= 0 && auditDetail15.indexOf('Stock adjustment record') >= 0 && auditDetail15.indexOf('Farq 2') >= 0);
+        auditDetail15.indexOf('sirf record') >= 0 && auditDetail15.indexOf('Stock adjustment record') >= 0 && auditDetail15.indexOf('Farq 2') >= 0);
       const balCells15 = [...auditDetail15.split('All Products Summary')[0].matchAll(/<td class="num"><b>([\d,.-]+)<\/b><\/td>/g)].map(m => m[1]);
       ok('v1.3.6 audit detail running balance ends at Expected 0 (asal entries ka hisaab)',
         balCells15.length > 0 && balCells15[balCells15.length - 1] === '0',
@@ -2999,6 +2999,49 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('v1.3.6 Lambda-like audit IN 40 OUT 4 Expected 36 Actual 37 Diff 1 (reversal record-only, invented IN nahi)',
         _aLam16.totalIn===40 && _aLam16.totalOut===4 && _aLam16.expected===36 && _aLam16.actual===37 && _aLam16.diff===1,
         JSON.stringify(_aLam16));
+
+      // ---- v1.3.7: audit unit conversion bag->kg (owner: "ye jo 8 hy ye
+      // bori hy, aik bori 50kg ki hy") — Urea/DAP asal data jaisa case ----
+      window.eval(`
+        DB.products.push({id:'prd-urea17',name:'Urea Test',unit:'kg',cost:4638,price:95,stock:0,batches:[],alertQty:50,active:true,ts:Date.now()});
+        DB.purchases.push({id:'pur-urea17a',supplier:'Mushtaq FFC',date:'2026-09-15',ts:Date.now(),status:'received',total:87020,items:[{pid:'prd-urea17',name:'Urea Test',qty:19,recQty:19,unit:'bag',cost:4580,amount:87020}]});
+        DB.purchases.push({id:'pur-urea17b',supplier:'Mushtaq FFC',date:'2026-10-02',ts:Date.now(),status:'received',total:37120,items:[{pid:'prd-urea17',name:'Urea Test',qty:8,recQty:8,unit:'bag',cost:4640,amount:37120}]});
+        DB.purchases.push({id:'pur-urea17c',supplier:'Mushtaq FFC',date:'2026-10-21',ts:Date.now(),status:'received',total:27300,items:[{pid:'prd-urea17',name:'Urea Test',qty:300,recQty:300,unit:'kg',cost:91,amount:27300}]});
+        DB.purchases.push({id:'pur-urea17d',supplier:'Sultani Traders',date:'2026-10-28',ts:Date.now(),status:'received',total:32550,items:[{pid:'prd-urea17',name:'Urea Test',qty:350,recQty:350,unit:'kg',cost:93,amount:32550}]});
+        DB.sales.push({id:'sale-urea17a',no:'INV-UR-A',date:'2026-10-02',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-urea17',name:'Urea Test',qty:15,unit:'bag',rate:4750,cost:4633,amount:71250}],subtotal:71250,discount:0,total:71250,paid:71250,due:0,cashPaid:71250,method:'cash',by:'admin'});
+        DB.sales.push({id:'sale-urea17b',no:'INV-UR-B',date:'2026-10-03',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-urea17',name:'Urea Test',qty:1,unit:'bag',rate:4750,cost:4638,amount:4750}],subtotal:4750,discount:0,total:4750,paid:4750,due:0,cashPaid:4750,method:'cash',by:'admin'});
+        DB.sales.push({id:'sale-urea17c',no:'INV-UR-C',date:'2026-11-01',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-urea17',name:'Urea Test',qty:1200,unit:'kg',rate:95,cost:92,amount:114000}],subtotal:114000,discount:0,total:114000,paid:114000,due:0,cashPaid:114000,method:'cash',by:'admin'});
+        DB.products.push({id:'prd-dap17',name:'DAP Test',unit:'kg',cost:342,price:346,stock:0,batches:[],alertQty:50,active:true,ts:Date.now()});
+        DB.purchases.push({id:'pur-dap17a',supplier:'Mushtaq FFC',date:'2026-09-22',ts:Date.now(),status:'received',total:34250,items:[{pid:'prd-dap17',name:'DAP Test',qty:2,recQty:2,unit:'bag',cost:17125,amount:34250}]});
+        DB.purchases.push({id:'pur-dap17b',supplier:'Sultani Traders',date:'2026-10-28',ts:Date.now(),status:'received',total:68400,items:[{pid:'prd-dap17',name:'DAP Test',qty:200,recQty:200,unit:'kg',cost:342,amount:68400}]});
+        DB.sales.push({id:'sale-dap17a',no:'INV-DAP-A',date:'2026-10-02',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-dap17',name:'DAP Test',qty:0.5,unit:'bag',rate:17600,cost:17125,amount:8800}],subtotal:8800,discount:0,total:8800,paid:8800,due:0,cashPaid:8800,method:'cash',by:'admin'});
+        DB.sales.push({id:'sale-dap17b',no:'INV-DAP-B',date:'2026-11-01',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-dap17',name:'DAP Test',qty:275,unit:'kg',rate:346,cost:342,amount:95150}],subtotal:95150,discount:0,total:95150,paid:95150,due:0,cashPaid:95150,method:'cash',by:'admin'});
+        DB.products.push({id:'prd-losan17',name:'Losan Test',unit:'kg',cost:1388,price:1500,stock:0,batches:[],alertQty:10,active:true,ts:Date.now()});
+        DB.purchases.push({id:'pur-losan17',supplier:'Local',date:'2026-10-05',ts:Date.now(),status:'received',total:103350,items:[{pid:'prd-losan17',name:'Losan Test',qty:75,recQty:75,unit:'bag',cost:1378,amount:103350}]});
+        DB.sales.push({id:'sale-losan17',no:'INV-LOS-A',date:'2026-11-01',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-losan17',name:'Losan Test',qty:75,unit:'kg',rate:1500,cost:1378,amount:112500}],subtotal:112500,discount:0,total:112500,paid:112500,due:0,cashPaid:112500,method:'cash',by:'admin'});
+      `);
+      const _aUrea17=window.stockAudit(DBget().products.find(x=>x.id==='prd-urea17'));
+      ok('v1.3.7 Urea audit bag x50: IN 2000 OUT 2000 Diff 0 (19+8 bag, 15+1 bag sale, kg mix)',
+        _aUrea17.totalIn===2000 && _aUrea17.totalOut===2000 && _aUrea17.expected===0 && _aUrea17.diff===0,
+        JSON.stringify(_aUrea17));
+      const _aDap17=window.stockAudit(DBget().products.find(x=>x.id==='prd-dap17'));
+      ok('v1.3.7 DAP audit bag x50 + fractional bag sale: IN 300 OUT 300 Diff 0',
+        _aDap17.totalIn===300 && _aDap17.totalOut===300 && _aDap17.diff===0,
+        JSON.stringify(_aDap17));
+      const _aLosan17=window.stockAudit(DBget().products.find(x=>x.id==='prd-losan17'));
+      ok('v1.3.7 sirf label bag, qeemat per-kg (Losan) — conversion NAHI, IN 75 Diff 0',
+        _aLosan17.totalIn===75 && _aLosan17.totalOut===75 && _aLosan17.diff===0,
+        JSON.stringify(_aLosan17));
+      window.eval('auditPid="prd-urea17"; auditQ="";');
+      const _ureaHtml17=window.vStockAudit();
+      ok('v1.3.7 audit detail bag conversion label dikhata hai (19 bag x 50 kg)',
+        _ureaHtml17.indexOf('19 bag × 50 kg')>=0 && _ureaHtml17.indexOf('15 bag × 50 kg')>=0);
+      window.eval('auditPid="prd-vtx15"; auditQ="";');
+      const _vtxHtml17=window.vStockAudit();
+      ok('v1.3.7 challan row sirf-record label, opening row IN-me-sirf-ye label (double count nahi lagta)',
+        _vtxHtml17.indexOf('sirf record — wahi maal jo upar opening me gina gaya, IN me dobara NAHI joda')>=0 &&
+        _vtxHtml17.indexOf('challan wala maal yehi hai — IN me sirf ye gina gaya')>=0);
+      window.eval('auditPid="";');
 
       // ---- v1.3.6 sweep: hold reservation flag (reload par phantom stock) ----
       const _hold16=window.eval(`(function(){
