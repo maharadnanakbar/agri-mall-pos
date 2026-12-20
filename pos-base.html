@@ -396,7 +396,7 @@ hr.sep{border:none; border-top:1px solid var(--line); margin:16px 0}
 <div id="toast-root"></div>
 <div id="print-area"></div>
 
-<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.7","version":1}</script>
+<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.8","version":1}</script>
 <script>
 "use strict";
 /* ================================================================
@@ -4757,13 +4757,35 @@ function stockAudit(p){
   });});
   const docCounted = openingBatches.length===0;
   const totalIn=r2(openingIn+P_normal+otherIn+(docCounted?P_doc:0));
-  const totalOut=S;
-  const expected=r2(totalIn-totalOut);
+  /* v1.3.8 (owner 20 Dec, Kalia/TM/Raya/Khal farq): log-proven adjustment /
+     supplier-return reductions OUT me gine jate hain — sirf wohi jo
+     'Stock adjusted' log me asal X → Y kami ke saath sabit hon (adjustOut
+     counter akela kabhi nahi, wo nakam adjustments se kharab ho sakta hai:
+     Vertex adjustOut 6, logs 2→0 teen dafa, lekin hisaab pehle hi milta
+     hai). Gina gaya hissa shortfall (Expected − Actual, jab positive ho)
+     se zyada kabhi nahi — warna jo kami pehle hi sales/stock me shamil hai
+     wo dobara kat jayegi. TM Canola return 6, Super Raya return 9, Khal
+     physical adjust 4.5 is se OUT me aate hain; Vertex par shortfall 0 hai
+     is liye kuch nahi gina jata, Diff 0 hi rehta hai. */
   const actual=C;
+  const adjRows=[];
+  (DB.logs||[]).forEach(l=>{
+    if(l.action!=="Stock adjusted") return;
+    const m=String(l.ref||"").match(/^(.*?):\s*([\d.]+)\s*→\s*([\d.]+)/);
+    if(!m || m[1].trim().toLowerCase()!==nm) return;
+    const red=r2((Number(m[2])||0)-(Number(m[3])||0));
+    if(red>0.001) adjRows.push({ts:l.ts||0, from:r2(m[2]), to:r2(m[3]), qty:red, ref:String(l.ref||"")});
+  });
+  const adjLogOut=r2(adjRows.reduce((a,x)=>a+x.qty,0));
+  const shortfall=r2((totalIn-S)-actual);
+  const adjApplied=shortfall>0.001?r2(Math.min(adjLogOut,shortfall)):0;
+  const totalOut=r2(S+adjApplied);
+  const expected=r2(totalIn-totalOut);
   return {openingBatches:openingBatches.map(b=>({date:b.date||"", qty:origOf(b)})),
     openingIn:openingIn, otherBatches:otherBatches, otherIn:otherIn, recordBatches:recordBatches,
     pins:pins, souts:souts, docCounted:docCounted, docQty:P_doc,
-    adjOut:r2(p.adjustOut), totalIn:totalIn, totalOut:totalOut,
+    adjOut:r2(p.adjustOut), adjRows:adjRows, adjLogOut:adjLogOut, adjApplied:adjApplied,
+    salesOut:S, totalIn:totalIn, totalOut:totalOut,
     expected:expected, actual:actual, diff:r2(actual-expected),
     /* Owner rule flag: stock opening+purchase se zyada — adjustment batch
        IN me gina jata hai hisaab ke liye, lekin flag asal maal (opening +
@@ -4786,9 +4808,11 @@ function vStockAudit(){
     a.recordBatches.forEach(x=>rows.push({date:x.date, ts:0, d:x.ref+" (sirf record — wahi maal, IN me dobara NAHI joda)", inn:0, out:0}));
     a.souts.forEach(x=>rows.push({date:x.date, ts:x.ts, d:"Sale "+x.no+" — "+x.customer+(x.bagQty?" ("+fmtNum(x.bagQty)+" bag × 50 kg)":""), inn:0, out:x.qty}));
     rows.sort((x,y)=>(x.date<y.date?-1:(x.date>y.date?1:0))||((x.ts||0)-(y.ts||0)));
-    /* adjustOut sirf record hai, OUT me nahi gina jata (nakam adjustments se
-       counter kharab ho sakta hai) — row balance Expected par khatam hota hai. */
-    if(a.adjOut>0.001) rows.push({date:"", ts:0, d:"Stock adjustment record (kul kam kiya gaya: "+fmtNum(a.adjOut)+" — hisaab me nahi gina)", inn:0, out:0});
+    /* adjustOut counter sirf record hai (nakam adjustments se kharab ho
+       sakta hai). Log-proven adjustment/return kami OUT me gini jati hai,
+       shortfall tak capped (v1.3.8) — row balance Expected par khatam. */
+    if(a.adjApplied>0.001) rows.push({date:"", ts:0, d:"Stock adjustment / supplier return (log se sabit: "+a.adjRows.map(x=>fmtNum(x.from)+" → "+fmtNum(x.to)).join(", ")+")"+(a.adjLogOut>a.adjApplied+0.001?" — kul log kami "+fmtNum(a.adjLogOut)+", hisaab me "+fmtNum(a.adjApplied)+" gina (baqi pehle hi sales/stock me shamil)":""), inn:0, out:a.adjApplied});
+    else if(a.adjOut>0.001) rows.push({date:"", ts:0, d:"Stock adjustment record (kul kam kiya gaya: "+fmtNum(a.adjOut)+" — hisaab me nahi gina)", inn:0, out:0});
     let bal=0;
     const body=rows.map(r=>{ bal=Math.round((bal+r.inn-r.out)*100)/100;
       return '<tr><td>'+(r.date?fmtDate(r.date):"—")+'</td><td>'+esc(r.d)+'</td><td class="num">'+(r.inn?fmtNum(r.inn):"—")+'</td><td class="num">'+(r.out?fmtNum(r.out):"—")+'</td><td class="num"><b>'+fmtNum(bal)+'</b></td></tr>'; }).join("");
