@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.3: dynamic statusbar version
-    ok('statusbar shows v1.3.7-desktop', html.indexOf('v1.3.7-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.8-desktop', html.indexOf('v1.3.8-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -3041,6 +3041,49 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('v1.3.7 challan row sirf-record label, opening row IN-me-sirf-ye label (double count nahi lagta)',
         _vtxHtml17.indexOf('sirf record — wahi maal jo upar opening me gina gaya, IN me dobara NAHI joda')>=0 &&
         _vtxHtml17.indexOf('challan wala maal yehi hai — IN me sirf ye gina gaya')>=0);
+      window.eval('auditPid="";');
+
+      // ---- v1.3.8: log-proven adjustment/supplier-return OUT (owner 20 Dec
+      // Kalia/TM Canola/Super Raya/Khal farq; TM 6 + Raya 9 supplier return) ----
+      window.eval(`
+        DB.products.push({id:'prd-kalia18',name:'Kalia Test 8Kg',unit:'bag',cost:1550,price:2300,stock:0,batches:[{id:'bt-kalia18',qty:0,origQty:10,cost:1550,date:'2026-10-05',ref:'opening balance'}],alertQty:3,active:true,ts:Date.now()});
+        DB.sales.push({id:'sale-kalia18',no:'INV-KAL-A',date:'2026-11-20',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-kalia18',name:'Kalia Test 8Kg',qty:10,rate:2300,cost:1550,amount:23000}],subtotal:23000,discount:0,total:23000,paid:23000,due:0,cashPaid:23000,method:'cash',by:'admin'});
+        DB.products.push({id:'prd-tm18',name:'TM Test 2Kg',unit:'packet',cost:1500,price:2300,stock:0,batches:[{id:'bt-tm18',qty:0,origQty:10,cost:1500,date:'2026-10-05',ref:'opening balance'}],alertQty:3,active:true,ts:Date.now()});
+        DB.sales.push({id:'sale-tm18',no:'INV-TM-A',date:'2026-10-21',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-tm18',name:'TM Test 2Kg',qty:4,rate:2300,cost:1500,amount:9200}],subtotal:9200,discount:0,total:9200,paid:9200,due:0,cashPaid:9200,method:'cash',by:'admin'});
+        DB.logs.unshift({ts:Date.now(),user:'system',action:'Stock adjusted',ref:'TM Test 2Kg: 6 → 0 (Supplier return, owner confirmed 20 Dec 2026)'});
+        DB.products.push({id:'prd-raya18',name:'Raya Test 2Kg',unit:'packet',cost:1150,price:1800,stock:0,batches:[{id:'bt-raya18',qty:0,origQty:10,cost:1150,date:'2026-10-05',ref:'opening balance'}],alertQty:3,active:true,ts:Date.now()});
+        DB.sales.push({id:'sale-raya18',no:'INV-RAY-A',date:'2026-10-16',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-raya18',name:'Raya Test 2Kg',qty:1,rate:1800,cost:1150,amount:1800}],subtotal:1800,discount:0,total:1800,paid:1800,due:0,cashPaid:1800,method:'cash',by:'admin'});
+        DB.logs.unshift({ts:Date.now(),user:'system',action:'Stock adjusted',ref:'Raya Test 2Kg: 9 → 0 (Supplier return, owner confirmed 20 Dec 2026)'});
+        DB.products.push({id:'prd-khal18',name:'Khal Test',unit:'kg',cost:101,price:105,stock:0,batches:[{id:'bt-khal18',qty:0,origQty:170,cost:92.95,date:'2026-09-22',ref:'purchase SIDAM DAFTARY'}],alertQty:34,active:true,ts:Date.now()});
+        DB.purchases.push({id:'pur-khal18a',supplier:'SIDAM DAFTARY',date:'2026-09-22',ts:Date.now(),status:'received',total:15804,advance:15804,balance:0,items:[{pid:'prd-khal18',name:'Khal Test',qty:170,recQty:170,unit:'kg',cost:92.95,amount:15802}]});
+        DB.purchases.push({id:'pur-khal18b',supplier:'SIDAM DAFTARY',date:'2026-10-28',ts:Date.now(),status:'received',total:55000,advance:55000,balance:0,items:[{pid:'prd-khal18',name:'Khal Test',qty:544,recQty:544,unit:'kg',cost:101,amount:54944}]});
+        DB.sales.push({id:'sale-khal18',no:'INV-KH-A',date:'2026-11-12',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-khal18',name:'Khal Test',qty:709.5,unit:'kg',rate:105,cost:101,amount:74497.5}],subtotal:74497.5,discount:0,total:74497.5,paid:74497.5,due:0,cashPaid:74497.5,method:'cash',by:'admin'});
+        DB.logs.unshift({ts:Date.now(),user:'system',action:'Stock adjusted',ref:'KHAL TEST: 4.5 → 0 (Physical count)'});
+        DB.products.push({id:'prd-vtx18',name:'Vertex Test18 3Kg',unit:'packet',cost:1850,price:2550,stock:0,adjustOut:6,batches:[{id:'bt-vtx18',qty:0,origQty:5,cost:1850,date:'2026-10-05',ref:'opening balance'}],alertQty:2,active:true,ts:Date.now()});
+        DB.sales.push({id:'sale-vtx18',no:'INV-VTX18',date:'2026-12-08',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-vtx18',name:'Vertex Test18 3Kg',qty:5,rate:1850,cost:1850,amount:9250}],subtotal:9250,discount:0,total:9250,paid:9250,due:0,cashPaid:9250,method:'cash',by:'admin'});
+        DB.logs.unshift({ts:Date.now(),user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
+        DB.logs.unshift({ts:Date.now(),user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
+        DB.logs.unshift({ts:Date.now(),user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
+      `);
+      const _aKalia18=window.stockAudit(DBget().products.find(x=>x.id==='prd-kalia18'));
+      ok('v1.3.8 Kalia audit opening 10 bika 10 Diff 0',
+        _aKalia18.totalIn===10 && _aKalia18.totalOut===10 && _aKalia18.diff===0, JSON.stringify(_aKalia18));
+      const _aTm18=window.stockAudit(DBget().products.find(x=>x.id==='prd-tm18'));
+      ok('v1.3.8 TM audit opening 10 bika 4 return 6 (log-proven) Diff 0',
+        _aTm18.totalIn===10 && _aTm18.salesOut===4 && _aTm18.adjApplied===6 && _aTm18.totalOut===10 && _aTm18.diff===0, JSON.stringify(_aTm18));
+      const _aRaya18=window.stockAudit(DBget().products.find(x=>x.id==='prd-raya18'));
+      ok('v1.3.8 Super Raya audit opening 10 bika 1 return 9 (log-proven) Diff 0',
+        _aRaya18.totalIn===10 && _aRaya18.salesOut===1 && _aRaya18.adjApplied===9 && _aRaya18.totalOut===10 && _aRaya18.diff===0, JSON.stringify(_aRaya18));
+      const _aKhal18=window.stockAudit(DBget().products.find(x=>x.id==='prd-khal18'));
+      ok('v1.3.8 Khal audit IN 714 bika 709.5 adjust 4.5 (log-proven) Diff 0',
+        _aKhal18.totalIn===714 && _aKhal18.salesOut===709.5 && _aKhal18.adjApplied===4.5 && _aKhal18.totalOut===714 && _aKhal18.diff===0, JSON.stringify(_aKhal18));
+      const _aVtx18=window.stockAudit(DBget().products.find(x=>x.id==='prd-vtx18'));
+      ok('v1.3.8 Vertex poisoned logs/counter: shortfall 0, adjApplied 0, IN 5 OUT 5 Diff 0',
+        _aVtx18.totalIn===5 && _aVtx18.totalOut===5 && _aVtx18.adjLogOut===6 && _aVtx18.adjApplied===0 && _aVtx18.diff===0, JSON.stringify(_aVtx18));
+      window.eval('auditPid="prd-tm18"; auditQ="";');
+      const _tmHtml18=window.vStockAudit();
+      ok('v1.3.8 audit detail supplier-return row log saboot ke saath dikhata hai',
+        _tmHtml18.indexOf('Stock adjustment / supplier return (log se sabit: 6 → 0)')>=0);
       window.eval('auditPid="";');
 
       // ---- v1.3.6 sweep: hold reservation flag (reload par phantom stock) ----
