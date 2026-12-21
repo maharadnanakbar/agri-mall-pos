@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.3: dynamic statusbar version
-    ok('statusbar shows v1.3.8-desktop', html.indexOf('v1.3.8-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.9-desktop', html.indexOf('v1.3.9-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -3061,9 +3061,10 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
         DB.logs.unshift({ts:Date.now(),user:'system',action:'Stock adjusted',ref:'KHAL TEST: 4.5 → 0 (Physical count)'});
         DB.products.push({id:'prd-vtx18',name:'Vertex Test18 3Kg',unit:'packet',cost:1850,price:2550,stock:0,adjustOut:6,batches:[{id:'bt-vtx18',qty:0,origQty:5,cost:1850,date:'2026-10-05',ref:'opening balance'}],alertQty:2,active:true,ts:Date.now()});
         DB.sales.push({id:'sale-vtx18',no:'INV-VTX18',date:'2026-12-08',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-vtx18',name:'Vertex Test18 3Kg',qty:5,rate:1850,cost:1850,amount:9250}],subtotal:9250,discount:0,total:9250,paid:9250,due:0,cashPaid:9250,method:'cash',by:'admin'});
-        DB.logs.unshift({ts:Date.now(),user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
-        DB.logs.unshift({ts:Date.now(),user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
-        DB.logs.unshift({ts:Date.now(),user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
+        DB.logs.unshift({ts:Date.now()-3000,user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
+        DB.logs.unshift({ts:Date.now()-2000,user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
+        DB.logs.unshift({ts:Date.now()-1000,user:'Adnan Akbar (admin)',action:'Stock adjusted',ref:'Vertex Test18 3Kg: 2 → 0 (Physical count)'});
+        migrateDB();
       `);
       const _aKalia18=window.stockAudit(DBget().products.find(x=>x.id==='prd-kalia18'));
       ok('v1.3.8 Kalia audit opening 10 bika 10 Diff 0',
@@ -3082,9 +3083,43 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
         _aVtx18.totalIn===5 && _aVtx18.totalOut===5 && _aVtx18.adjLogOut===6 && _aVtx18.adjApplied===0 && _aVtx18.diff===0, JSON.stringify(_aVtx18));
       window.eval('auditPid="prd-tm18"; auditQ="";');
       const _tmHtml18=window.vStockAudit();
-      ok('v1.3.8 audit detail supplier-return row log saboot ke saath dikhata hai',
-        _tmHtml18.indexOf('Stock adjustment / supplier return (log se sabit: 6 → 0)')>=0);
+      ok('v1.3.9 audit detail supplier-return row durable record ke saath dikhata hai',
+        _tmHtml18.indexOf('Stock adjustment / supplier return (durable record: 6 → 0)')>=0);
       window.eval('auditPid="";');
+
+      // ---- v1.3.9 PERMANENT: log eviction + sync merge regression ----
+      const _ev19=window.eval(`(function(){
+        const before=['prd-tm18','prd-raya18','prd-khal18','prd-vtx18'].map(id=>stockAudit(DB.products.find(x=>x.id===id)).diff);
+        DB.logs.length=0; /* 800-log cap eviction simulation */
+        migrateDB();
+        const after=['prd-tm18','prd-raya18','prd-khal18','prd-vtx18'].map(id=>stockAudit(DB.products.find(x=>x.id===id)).diff);
+        const moves=(DB.stockMoves||[]).filter(m=>['prd-tm18','prd-raya18','prd-khal18'].indexOf(m.pid)>=0).length;
+        return {before:before, after:after, moves:moves};
+      })()`);
+      ok('v1.3.9 log eviction ke baad bhi TM/Raya/Khal/Vertex Diff 0 (durable stockMoves)',
+        JSON.stringify(_ev19.after)==='[0,0,0,0]' && _ev19.moves===3, JSON.stringify(_ev19));
+      const _mg19=window.eval(`(function(){
+        /* purani phone copy: purchase item bina pid, stockMoves nahi, ts naya */
+        const remote=JSON.parse(JSON.stringify(DB));
+        const rp=remote.purchases.find(o=>o.id==='pur-khal18a');
+        delete rp.items[0].pid; rp.ts=Date.now()+60000;
+        remote.stockMoves=[];
+        mergeSheetDB(remote, Date.now());
+        migrateDB();
+        const lp=DB.purchases.find(o=>o.id==='pur-khal18a');
+        const tm=stockAudit(DB.products.find(x=>x.id==='prd-tm18'));
+        return {pid:lp.items[0].pid, tmDiff:tm.diff, moves:(DB.stockMoves||[]).length};
+      })()`);
+      const _mx19=window.eval(`(function(){
+        DB.products.push({id:'prd-gajar19',name:'Gajar Test',unit:'gm',cost:1,price:2,stock:323,batches:[{id:'bt-gajar19',qty:286,origQty:963,cost:1,date:'2026-10-05',ref:'opening balance'},{id:'bt-gajar19b',qty:37,origQty:37,cost:1,date:'2026-10-06',ref:'physical verification (increase)'}],alertQty:10,active:true,ts:Date.now()});
+        DB.purchases.push({id:'pur-gajar19',supplier:'Razaq',date:'2026-09-14',ts:Date.now(),status:'received',noStockAdd:true,total:1000,items:[{pid:'prd-gajar19',name:'Gajar Test',qty:1000,recQty:1000,cost:1,amount:1000}]});
+        DB.sales.push({id:'sale-gajar19',no:'INV-GAJ-A',date:'2026-10-02',ts:Date.now(),customerId:'',customerName:'Walk-in',walkin:true,items:[{pid:'prd-gajar19',name:'Gajar Test',qty:677,rate:2,cost:1,amount:1354}],subtotal:1354,discount:0,total:1354,paid:1354,due:0,cashPaid:1354,method:'cash',by:'admin'});
+        return stockAudit(DB.products.find(x=>x.id==='prd-gajar19'));
+      })()`);
+      ok('v1.3.9 opening net snapshot vs challan: IN=max(opening,challan)=1000 Diff 0, invented nahi',
+        _mx19.totalIn===1000 && _mx19.diff===0, JSON.stringify(_mx19));
+      ok('v1.3.9 sync merge purani copy se linking/stockMoves regress nahi hote',
+        _mg19.pid==='prd-khal18' && _mg19.tmDiff===0 && _mg19.moves>=3, JSON.stringify(_mg19));
 
       // ---- v1.3.6 sweep: hold reservation flag (reload par phantom stock) ----
       const _hold16=window.eval(`(function(){
