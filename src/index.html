@@ -565,7 +565,7 @@ html.mobile-pos .kbd-hint{display:none !important}
   <span id="st-drive">Drive: —</span>
   <span class="sp"></span>
   <span id="st-clock"></span>
-  <span id="st-ver">Agri Mall POS • v1.3.8-desktop</span>
+  <span id="st-ver">Agri Mall POS • v1.3.9-desktop</span>
 </div>
 
 <div id="modal-root" class=""></div>
@@ -573,7 +573,7 @@ html.mobile-pos .kbd-hint{display:none !important}
 <div id="toast-root"></div>
 <div id="print-area"></div>
 
-<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.8","version":1}</script>
+<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.9","version":1}</script>
 <script>
 "use strict";
 /* ================================================================
@@ -829,7 +829,7 @@ function mergeLoadDB(emb, ls){
   // nayi ts wali local tabdeeli jeet-ti hai; tombstones dono taraf se lagte hain.
   const byId=(arr)=>{ const m={}; (arr||[]).forEach(r=>{ if(r&&r.id) m[r.id]=r; }); return m; };
   const out={};
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","logs","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","logs","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
     const m=byId(emb[k]); const noId=[]; const noIdSeen={};
     (emb[k]||[]).forEach(r=>{ if(r&&!r.id){ noId.push(r); noIdSeen[JSON.stringify(r)]=true; } });
     (ls[k]||[]).forEach(r=>{ if(!r) return; if(!r.id){ const kk=JSON.stringify(r); if(!noIdSeen[kk]){ noIdSeen[kk]=true; noId.push(r); } return; }
@@ -844,7 +844,7 @@ function mergeLoadDB(emb, ls){
   const tombMap={};
   (emb.deleted||[]).concat(ls.deleted||[]).forEach(d=>{ if(d&&d.id) tombMap[d.id]=Math.max(tombMap[d.id]||0, Number(d.ts||0)); });
   out.deleted=Object.keys(tombMap).map(id=>({id:id, ts:tombMap[id]}));
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
     out[k]=(out[k]||[]).filter(r=>!tombstoneBlocks(r, tombMap));
   });
   out.settings=ls.settings||emb.settings||{};
@@ -900,8 +900,22 @@ function cascadeProductName(pid, newName){
   (DB.parked||[]).forEach(function(pk){ (pk.items||[]).forEach(function(it){ if(it.pid===pid && it.name!==newName){ it.name=newName; counts.parked++; } }); });
   return counts;
 }
+function stockMoveLogId(l){
+  const str=String((l&&l.ts)||0)+"|"+String((l&&l.ref)||"");
+  let h=5381; for(let i=0;i<str.length;i++) h=((h<<5)+h+str.charCodeAt(i))>>>0;
+  return "smvlog"+h.toString(36);
+}
+function recordStockMove(p, qty, from, to, reason, type, extra){
+  if(!DB.stockMoves) DB.stockMoves=[];
+  const mv={id:uid("smv"), pid:p.id, name:p.name, qty:Math.round((Number(qty)||0)*100)/100,
+    from:Math.round((Number(from)||0)*100)/100, to:Math.round((Number(to)||0)*100)/100,
+    type:type||"adjustment", reason:reason||"", date:todayStr(), ts:Date.now(), source:"app"};
+  if(extra) Object.assign(mv, extra);
+  DB.stockMoves.push(mv);
+  return mv;
+}
 function migrateDB(){
-  ["holds","tempLedger","products","customers","sales","purchases","payments","parked","logs","suppliers","deleted","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{ if(!DB[k]) DB[k]=[]; });
+  ["holds","tempLedger","products","customers","sales","purchases","payments","parked","logs","suppliers","deleted","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{ if(!DB[k]) DB[k]=[]; });
   // v1.3.0 central sync: purani install me sheetUrl set ho to custom rahe, warna central
   if(DB.settings.syncMode===undefined) DB.settings.syncMode=DB.settings.sheetUrl?"custom":"central";
   if(DB.settings.centralSeq===undefined) DB.settings.centralSeq=0;
@@ -1161,6 +1175,37 @@ function migrateDB(){
     if(nLink||nName) log("Product linking repair", nLink+" items product se joray gaye, "+nName+" purane naam refresh hue"+(nLeft?", "+nLeft+" ab bhi unlinked (naam match nahi)":""));
     s.purchasePidBackfilledV2=true;
   }
+  /* v1.3.9 PERMANENT (owner 21 Dec: "bar bar ye issues bardasht ni ho rhy"):
+     adjustment/supplier-return OUT ab LOG par munhasir NAHI. Logs 800 cap
+     par hain — TM return 6, Raya return 9, Khal adjust 4.5 ke log records
+     aik din me cap se bahar ho gaye aur audit farq wapas aa gaya. Ab har
+     adjustment/return ka DURABLE stockMoves record banta hai (sync merge,
+     tombstone, restore sab me mehfooz). Purane 'Stock adjusted' log records
+     har boot par idempotent migrate hote hain — deterministic id se dedupe,
+     dobara kabhi nahi bante. Audit sirf stockMoves ginta hai. */
+  {
+    if(!DB.stockMoves) DB.stockMoves=[];
+    const _have={}; DB.stockMoves.forEach(m=>{ if(m&&m.id) _have[m.id]=true; });
+    const _byName={}; DB.products.forEach(pr=>{ _byName[(pr.name||"").toLowerCase()]=pr; });
+    let _mig=0;
+    (DB.logs||[]).forEach(l=>{
+      if(l.action!=="Stock adjusted") return;
+      const m=String(l.ref||"").match(/^(.*?):\s*([\d.]+)\s*→\s*([\d.]+)\s*(?:\((.*)\))?/);
+      if(!m) return;
+      const from=Math.round((Number(m[2])||0)*100)/100, to=Math.round((Number(m[3])||0)*100)/100;
+      const red=Math.round((from-to)*100)/100;
+      if(red<=0.001) return;
+      const pr=_byName[m[1].trim().toLowerCase()];
+      const id=stockMoveLogId(l);
+      if(_have[id]) return;
+      _have[id]=true;
+      DB.stockMoves.push({id:id, pid:pr?pr.id:"", name:m[1].trim(), qty:red, from:from, to:to,
+        type:/return/i.test(m[4]||"")?"supplier-return":"adjustment", reason:(m[4]||"").trim(),
+        date:l.ts?todayStr(new Date(l.ts)):"", ts:Number(l.ts)||Date.now(), source:"log-migration"});
+      _mig++;
+    });
+    if(_mig) log("Stock moves migrated", _mig+" purane adjustment/return records durable stockMoves me mehfooz kar diye gaye (log cap se bahar nahi honge)");
+  }
   DB.version=APP_VER;
 }
 function saveDB(){
@@ -1300,11 +1345,11 @@ function openRestore(input){
             keepCentralSeq=DB.settings.centralSeq, keepSyncMode=DB.settings.syncMode,
             keepSheetUrl=DB.settings.sheetUrl;
       const localIds=new Set();
-      ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
+      ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
         (DB[k]||[]).forEach(x=>{ if(x&&x.id) localIds.add(x.id); });
       });
       const bakIds=new Set();
-      ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
+      ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
         (obj.data[k]||[]).forEach(x=>{ if(x&&x.id) bakIds.add(x.id); });
       });
       /* Tombstones union (max-ts) — backup se pehle ki deletes bhoolni nahi. */
@@ -1462,7 +1507,7 @@ function applyTombstones(){
   if(!DB.deleted) DB.deleted=[];
   const tombMap={};
   DB.deleted.forEach(d=>{ if(d&&d.id) tombMap[d.id]=Math.max(tombMap[d.id]||0, Number(d.ts||0)); });
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
     if(!DB[k]) return;
     DB[k]=DB[k].filter(r=>!tombstoneBlocks(r, tombMap));
   });
@@ -1481,7 +1526,7 @@ function mergeSheetDB(remote, remoteSavedAt){
     return Object.values(m).concat(noId);
   };
   const local=DB;
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","logs","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","logs","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
     DB[k]=mergeList(local[k], remote[k]);
   });
   const pm=byId(remote.products);
@@ -1515,7 +1560,7 @@ function mergeSheetDB(remote, remoteSavedAt){
   const tombMap={};
   (local.deleted||[]).concat(remote.deleted||[]).forEach(d=>{ if(d&&d.id) tombMap[d.id]=Math.max(tombMap[d.id]||0, Number(d.ts||0)); });
   DB.deleted=Object.keys(tombMap).map(id=>({id:id, ts:tombMap[id]}));
-  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","users","loginHistory"].forEach(k=>{
+  ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
     DB[k]=(DB[k]||[]).filter(r=>!tombstoneBlocks(r, tombMap));
   });
   /* Logs cap after merge (800) + purane tombstones prune (90 din, clock-guarded). */
@@ -1585,7 +1630,7 @@ function sheetPull(auto, quiet){
        centralSeq SIRF merge ke baad aage badhta hai. CUSTOM mode me seq nahi
        hota — wahan neeche wala savedAt gate waisa hi rahega. */
     if(c.mode==="central"&&j&&j.ok&&j.db&&j.seq!==undefined&&DB.settings.centralSeq!==j.seq){
-      mergeSheetDB(j.db, Number(j.savedAt||0)); dedupeInvoiceNos(); dedupeReceiptNos();
+      mergeSheetDB(j.db, Number(j.savedAt||0)); migrateDB(); dedupeInvoiceNos(); dedupeReceiptNos();
       setupPrefillFromRemote(j.db);
       DB.settings.centralSeq=j.seq;
       try{ localStorage.setItem(LS_KEY, JSON.stringify(DB)); }catch(e){}
@@ -1596,7 +1641,7 @@ function sheetPull(auto, quiet){
       return true;
     }
     if(j&&j.ok&&j.db&&Number(j.savedAt||0)>Number(DB.savedAt||0)){
-      mergeSheetDB(j.db, Number(j.savedAt||0)); dedupeInvoiceNos(); dedupeReceiptNos();
+      mergeSheetDB(j.db, Number(j.savedAt||0)); migrateDB(); dedupeInvoiceNos(); dedupeReceiptNos();
       setupPrefillFromRemote(j.db);
       if(quiet){ applySettings(); buildNav(); render(); }
       else { saveDB(); applySettings(); buildNav(); go("dashboard"); }
@@ -3366,6 +3411,7 @@ function doAdjust(id){
        rehta tha (Vertex 2→0 do dafa, stock phir bhi 2). */
     if(Math.abs((Number(p.stock)||0)-q)>0.01){ toast("Stock adjust nahi ho saka — stock ab bhi "+fmtNum(p.stock)+" hai. Dobara try karein.", "err"); render(); return; }
     p.adjustOut=Math.round(((Number(p.adjustOut)||0)+(cur-q))*100)/100;
+    recordStockMove(p, cur-q, cur, q, r, r==="Return to supplier"?"supplier-return":"adjustment");
   }
   log("Stock adjusted", p.name+": "+cur+" \u2192 "+p.stock+" ("+r+")");
   saveDB(); closeModal(); render(); toast("Stock updated.", "ok");
@@ -3965,6 +4011,7 @@ function doPurchaseReturn(id){
     o.landed=Math.max(0,Math.round(((Number(o.landed)||0)-(amt-rawAmt))*100)/100);
     o.total=Math.round(((Number(o.total)||0)-amt)*100)/100;
     totalReturned+=amt;
+    recordStockMove(p, rq, null, null, rets[i].reason, "supplier-return", {purchaseId:o.id, supplier:o.supplier||""});
     reasons.push(it.name+" x"+fmtNum(rq)+" ("+rets[i].reason+")");
   });
   /* advance cap NAHI: zyada diya paisa supplier advance (negative balance)
@@ -4519,8 +4566,12 @@ function delHold(id){
 }
 
 /* ---------------- temp ledger (kachcha khata) ---------------- */
+let tempQ="";
+function tempSearch(el){ const pos=el.selectionStart; tempQ=el.value; render(); keepSearchFocus("temp-search", pos); }
 function vTempLedger(){
-  const rows=DB.tempLedger.slice().sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.ts||0)-(a.ts||0)));
+  const _tq=(tempQ||"").toLowerCase();
+  const rows=DB.tempLedger.slice().sort((a,b)=>((b.date||"").localeCompare(a.date||"")||(b.ts||0)-(a.ts||0)))
+    .filter(e=>!_tq||((e.desc||"")+" "+(e.by||"")+" "+(e.date||"")).toLowerCase().includes(_tq));
   const tin=rows.filter(e=>e.type==="in").reduce((a,e)=>a+Number(e.amount),0);
   const tout=rows.filter(e=>e.type==="out").reduce((a,e)=>a+Number(e.amount),0);
   const bal=tin-tout;
@@ -4538,7 +4589,7 @@ function vTempLedger(){
     <div class="stat red"><div class="lbl">Total Out</div><div class="val">${maskAmt(fmt(tout))}</div><div class="sub">${rows.filter(e=>e.type==="out").length} entries</div></div>
     <div class="stat"><div class="lbl">Entries</div><div class="val">${rows.length}</div><div class="sub"><button class="btn btn-green btn-sm" onclick="openTempEntry()">+ Add Entry</button></div></div>
   </div>
-  <div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Description</th><th class="r">In</th><th class="r">Out</th><th>By</th><th class="r">Del</th></tr></thead>
+  <div class="card"><div class="toolbar mb"><input class="grow" id="temp-search" placeholder="Search temp ledger..." value="${esc(tempQ)}" oninput="tempSearch(this)" autocomplete="off"></div><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Date</th><th>Description</th><th class="r">In</th><th class="r">Out</th><th>By</th><th class="r">Del</th></tr></thead>
   <tbody>${body||'<tr><td colspan="6" class="muted">Koi entry nahi.</td></tr>'}</tbody></table></div></div>`;
 }
 function openTempEntry(id){
@@ -4932,8 +4983,14 @@ function stockAudit(p){
       else { P_normal=r2(P_normal+q); pins.push({date:o.date||"", ts:o.ts||0, supplier:o.supplier||"", ref:o.invoiceRef||o.invoiceNo||"", qty:q, bagQty:cv.bagQty}); }
     }
   });});
+  /* v1.3.9: opening batch 5 Oct ka NET snapshot tha (early sales kat kar
+     origQty bana), challan asal received entry hai — dono aik hi maal hai.
+     IN ka opening/challan hissa max(opening, challan): challan se zyada
+     kabhi nahi (invent nahi), lekin early sales dobara bhi nahi kat-ti
+     (Gajar opening 963, challan 1000, early sales 37 — farq audit ka tha). */
   const docCounted = openingBatches.length===0;
-  const totalIn=r2(openingIn+P_normal+otherIn+(docCounted?P_doc:0));
+  const openingChallanIn=r2(Math.max(openingIn,P_doc));
+  const totalIn=r2(openingChallanIn+P_normal+otherIn);
   /* v1.3.8 (owner 20 Dec, Kalia/TM/Raya/Khal farq): log-proven adjustment /
      supplier-return reductions OUT me gine jate hain — sirf wohi jo
      'Stock adjusted' log me asal X → Y kami ke saath sabit hon (adjustOut
@@ -4946,12 +5003,13 @@ function stockAudit(p){
      is liye kuch nahi gina jata, Diff 0 hi rehta hai. */
   const actual=C;
   const adjRows=[];
-  (DB.logs||[]).forEach(l=>{
-    if(l.action!=="Stock adjusted") return;
-    const m=String(l.ref||"").match(/^(.*?):\s*([\d.]+)\s*→\s*([\d.]+)/);
-    if(!m || m[1].trim().toLowerCase()!==nm) return;
-    const red=r2((Number(m[2])||0)-(Number(m[3])||0));
-    if(red>0.001) adjRows.push({ts:l.ts||0, from:r2(m[2]), to:r2(m[3]), qty:red, ref:String(l.ref||"")});
+  (DB.stockMoves||[]).forEach(mv=>{
+    if(mv.purchaseId) return; /* purchase return: IN recQty se pehle hi net hai */
+    const hit=mv.pid?mv.pid===p.id:String(mv.name||"").toLowerCase()===nm;
+    if(!hit) return;
+    const red=r2(mv.qty);
+    if(red>0.001) adjRows.push({ts:mv.ts||0, date:mv.date||"", from:mv.from, to:mv.to, qty:red,
+      type:mv.type||"adjustment", reason:mv.reason||"", ref:(mv.type==="supplier-return"?"Supplier return":"Stock adjustment")+(mv.reason?" ("+mv.reason+")":"")});
   });
   const adjLogOut=r2(adjRows.reduce((a,x)=>a+x.qty,0));
   const shortfall=r2((totalIn-S)-actual);
@@ -4968,8 +5026,8 @@ function stockAudit(p){
        IN me gina jata hai hisaab ke liye, lekin flag asal maal (opening +
        purchase) se muqabla karta hai, warna confirm ki hui zyada adjustment
        khud apna IN barha kar flag chhupa deti. */
-    purchaseIn:r2(openingIn+P_normal+(docCounted?P_doc:0)),
-    overIn: actual>r2(openingIn+P_normal+(docCounted?P_doc:0))+0.01};
+    purchaseIn:r2(openingChallanIn+P_normal),
+    overIn: actual>r2(openingChallanIn+P_normal)+0.01};
 }
 function vStockAudit(){
   const aq=(auditQ||"").toLowerCase();
@@ -4980,7 +5038,7 @@ function vStockAudit(){
     const a=stockAudit(p);
     const rows=[];
     a.openingBatches.forEach(x=>rows.push({date:x.date, ts:0, d:"Opening stock"+((a.docQty>0&&!a.docCounted)?" (challan wala maal yehi hai — IN me sirf ye gina gaya)":""), inn:x.qty, out:0}));
-    a.pins.forEach(x=>rows.push({date:x.date, ts:x.ts, d:"Purchase — "+x.supplier+(x.ref?" ("+x.ref+")":"")+(x.bagQty?" ("+fmtNum(x.bagQty)+" bag × 50 kg)":"")+(x.docOnly?(a.docCounted?" (document challan — yehi opening maal hai, IN me aik dafa gina)":" (sirf record — wahi maal jo upar opening me gina gaya, IN me dobara NAHI joda)"):""), inn:(x.docOnly&&!a.docCounted)?0:x.qty, out:0}));
+    a.pins.forEach(x=>rows.push({date:x.date, ts:x.ts, d:"Purchase — "+x.supplier+(x.ref?" ("+x.ref+")":"")+(x.bagQty?" ("+fmtNum(x.bagQty)+" bag × 50 kg)":"")+(x.docOnly?(a.docCounted?" (document challan — yehi opening maal hai, IN me aik dafa gina)":" (sirf record — wahi maal jo upar opening me gina gaya, IN me dobara NAHI joda)"):""), inn:x.docOnly?Math.max(0,Math.round((a.docQty-a.openingIn)*100)/100):x.qty, out:0}));
     a.otherBatches.forEach(x=>rows.push({date:x.date, ts:0, d:x.ref, inn:x.qty, out:0}));
     a.recordBatches.forEach(x=>rows.push({date:x.date, ts:0, d:x.ref+" (sirf record — wahi maal, IN me dobara NAHI joda)", inn:0, out:0}));
     a.souts.forEach(x=>rows.push({date:x.date, ts:x.ts, d:"Sale "+x.no+" — "+x.customer+(x.bagQty?" ("+fmtNum(x.bagQty)+" bag × 50 kg)":""), inn:0, out:x.qty}));
@@ -4988,7 +5046,7 @@ function vStockAudit(){
     /* adjustOut counter sirf record hai (nakam adjustments se kharab ho
        sakta hai). Log-proven adjustment/return kami OUT me gini jati hai,
        shortfall tak capped (v1.3.8) — row balance Expected par khatam. */
-    if(a.adjApplied>0.001) rows.push({date:"", ts:0, d:"Stock adjustment / supplier return (log se sabit: "+a.adjRows.map(x=>fmtNum(x.from)+" → "+fmtNum(x.to)).join(", ")+")"+(a.adjLogOut>a.adjApplied+0.001?" — kul log kami "+fmtNum(a.adjLogOut)+", hisaab me "+fmtNum(a.adjApplied)+" gina (baqi pehle hi sales/stock me shamil)":""), inn:0, out:a.adjApplied});
+    if(a.adjApplied>0.001) rows.push({date:"", ts:0, d:"Stock adjustment / supplier return (durable record: "+a.adjRows.map(x=>fmtNum(x.from)+" → "+fmtNum(x.to)).join(", ")+")"+(a.adjLogOut>a.adjApplied+0.001?" — kul record kami "+fmtNum(a.adjLogOut)+", hisaab me "+fmtNum(a.adjApplied)+" gina (baqi pehle hi sales/stock me shamil)":""), inn:0, out:a.adjApplied});
     else if(a.adjOut>0.001) rows.push({date:"", ts:0, d:"Stock adjustment record (kul kam kiya gaya: "+fmtNum(a.adjOut)+" — hisaab me nahi gina)", inn:0, out:0});
     let bal=0;
     const body=rows.map(r=>{ bal=Math.round((bal+r.inn-r.out)*100)/100;
@@ -5218,7 +5276,7 @@ function doWipeAll(){
     /* C4: wipe se pehle HAR record id tombstone karein — warna agla pull
        sab kuch wapis le aayega. License/sync settings mehfooz rakhein. */
     const wipedIds=[];
-    ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","cheques","journals","loginHistory"].forEach(k=>{
+    ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","stockMoves","cheques","journals","loginHistory"].forEach(k=>{
       (DB[k]||[]).forEach(x=>{ if(x&&x.id) wipedIds.push(x.id); });
     });
     const keepUsers=DB.users||[];
