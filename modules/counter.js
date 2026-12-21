@@ -733,7 +733,7 @@ function ctr_bulkSave(){
   const changes = {};
   if(want("village")) changes.village = (document.getElementById("ctr-bulk-village").value || "").trim();
   if(want("acctype")) changes.accType = document.getElementById("ctr-bulk-acctype").value;
-  if(want("limit")) changes.creditLimit = Math.round(Number(document.getElementById("ctr-bulk-limit").value) || 0);
+  if(want("limit")) changes.creditLimit = Math.max(0, Math.round(Number(document.getElementById("ctr-bulk-limit").value) || 0)); /* v1.3.9 M29 */
   if(want("ledgertype")) changes.ledgerType = document.getElementById("ctr-bulk-ledgertype").value;
   if(want("category")) changes.category = (document.getElementById("ctr-bulk-category").value || "").trim();
   if(!Object.keys(changes).length){ toast("Koi field select nahi ki — kuch change nahi hua.", "err"); return; }

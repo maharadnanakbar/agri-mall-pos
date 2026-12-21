@@ -3845,6 +3845,184 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     window.backupNow = _origBackupNow;
   } catch (e) { ok('TITLECASE section threw: ' + (e && e.message || e), false); }
 
+  // ================= v1.3.9 round 2 sweep fixes =================
+  try {
+    const mkProd = (id, name, stock, cost) => window.eval(`DB.products.push({id:'${id}',name:'${name}',sku:'SKU-${id}',barcode:'',category:'General',manufacturer:'',unit:'piece',cost:${cost||100},price:200,stock:${stock},alertQty:1,active:true,ts:Date.now(),batches:[{id:'bt-${id}',qty:${stock},origQty:${stock},cost:${cost||100},date:todayStr(),ref:'opening balance',expiry:'',batchNo:'',mfg:'',warehouseId:'wh-shop'}]});`);
+    // H1 negative tendered + H2 phantom product + resume-parked keep-until-save
+    resetDB(); await loginAdmin(); mkProd('prd-r2-1','R2 Widget',10);
+    window.eval(`newDraft(); draft.method='cash'; draft.tendered=-500; draft.items=[{pid:'prd-r2-1',name:'R2 Widget',unit:'piece',qty:2,rate:200}];`);
+    window.saveSale(false); await wait(200);
+    ok('R2 H1 negative tendered clamps paid/cashPaid to 0', DBget().sales.length===1 && DBget().sales[0].paid===0 && DBget().sales[0].cashPaid===0 && DBget().sales[0].due===400, JSON.stringify(DBget().sales[0]&&[DBget().sales[0].paid,DBget().sales[0].cashPaid,DBget().sales[0].due]));
+    window.eval(`newDraft(); draft.method='cash'; draft.tendered=1000; draft.items=[{pid:'prd-gone',name:'Ghost Product',unit:'piece',qty:1,rate:200}];`);
+    window.saveSale(false); await wait(100);
+    ok('R2 H2 phantom sale (deleted product) blocked', DBget().sales.length===1);
+    window.eval(`draft.walkinName='Ghost Buyer';`);
+    window.saveHold(); await wait(100);
+    ok('R2 H2 phantom hold blocked', DBget().holds.length===0);
+    window.eval(`DB.parked.unshift({id:'park-r2',ts:Date.now(),customerId:'',walkin:true,customerName:'',walkinName:'Park Buyer',walkinPhone:'',cashier:'Shop Owner',items:[{pid:'prd-r2-1',name:'R2 Widget',unit:'piece',qty:1,rate:200}],discount:0,discMode:'rs',method:'cash',tendered:200,date:todayStr()}); saveDB();`);
+    window.resumePark('park-r2'); await wait(100);
+    ok('R2 resume parked keeps record until save', DBget().parked.some(p=>p.id==='park-r2') && window.eval('draft.parkedId')==='park-r2');
+    window.saveSale(false); await wait(200);
+    ok('R2 parked consumed after sale saved', !DBget().parked.some(p=>p.id==='park-r2') && DBget().sales.length===2);
+    // H11 returned edit refusal leaves draft; L1 batchSel preserved
+    window.eval(`DB.sales.unshift({id:'sale-ret',no:'INV-RET-1',date:todayStr(),ts:Date.now(),customerId:null,customerName:'Walk-in',items:[{pid:'prd-r2-1',name:'R2 Widget',qty:1,unit:'piece',rate:200,cost:100,amount:200,batches:[]}],subtotal:200,discount:0,total:0,paid:0,due:0,cashPaid:0,method:'returned'}); newDraft(); draft.items=[{pid:'prd-r2-1',name:'Sentinel',unit:'piece',qty:1,rate:1}];`);
+    window.editSale('sale-ret'); await wait(100);
+    ok('R2 H11 returned sale edit refused before draft mutation', window.eval('draft.items[0].name')==='Sentinel' && !window.eval('draft.editSaleId'));
+    const _bsSale = DBget().sales.find(s=>s.method==='cash');
+    window.eval(`DB.sales.find(s=>s.id==='${_bsSale.id}').items[0].batchSel='bt-prd-r2-1';`);
+    window.editSale(_bsSale.id); await wait(100);
+    ok('R2 L1 editSale preserves batchSel', window.eval('draft.items[0].batchSel')==='bt-prd-r2-1');
+    window.eval(`newDraft();`);
+    // H3 csvEsc + import revalidate + numeric commas
+    ok('R2 H3 csvEsc formula-injection guard', window.eval(`csvEsc('=2+2')`)==="'=2+2" && window.eval(`csvEsc('@x')`)==="'@x" && window.eval(`csvEsc('normal')`)==='normal');
+    window.eval(`openProductImport(); importRows=[{name:'R2 Widget',sku:'SKU-NEW1',barcode:'',category:'General',manufacturer:'',unit:'piece',cost:1,price:2,stock:0,alertQty:5,batchNo:'',mfg:'',exp:'',notes:''}]; importPreviewReplace=true; importSkippedDup=0; document.getElementById('imp-replace').checked=false;`);
+    const _prodBefore = DBget().products.length;
+    window.doImportProducts(); await wait(100);
+    ok('R2 H3 replace toggled off after preview: duplicates revalidated/skipped', DBget().products.length===_prodBefore);
+    window.eval(`openProductImport(); importRows=[{name:'Brand New R2',sku:'SKU-NEW2',barcode:'',category:'General',manufacturer:'',unit:'piece',cost:1,price:2,stock:0,alertQty:5,batchNo:'',mfg:'',exp:'',notes:''}]; importPreviewReplace=false; importSkippedDup=2; document.getElementById('imp-replace').checked=true;`);
+    window.doImportProducts(); await wait(100);
+    ok('R2 H3 replace toggled on after preview with skips: blocked, nothing deleted', DBget().products.length===_prodBefore && DBget().products.some(p=>p.id==='prd-r2-1'));
+    window.closeModal();
+    try {
+      window.eval(`openProductImport();`);
+      const _csvFile = new window.File(['name,cost,price,stock\nComma Prod,"1,500","2,000",3\n'], 't.csv', {type:'text/csv'});
+      window.importProductsFile({files:[_csvFile]}); await wait(400);
+      ok('R2 H3 CSV numeric commas parsed', window.eval('importRows.length')===1 && window.eval('importRows[0].cost')===1500 && window.eval('importRows[0].price')===2000, 'rows='+window.eval('JSON.stringify(importRows)'));
+      window.closeModal();
+    } catch(e) { ok('R2 H3 CSV numeric commas parsed', false, e.message); }
+    // H4 backup + sync payload strip; H5 tombstone clamp; H12 batch merge; M4 restore origQty
+    window.eval(`DB.settings.adminPin='1111'; DB.settings.staffPin='2222';`);
+    const _bp = window.eval(`backupPayload()`);
+    ok('R2 H4 backup strips license+PINs, keeps users', !_bp.data.settings.license && !_bp.data.settings.adminPin && !_bp.data.settings.staffPin && Array.isArray(_bp.data.users) && _bp.data.users.length>0);
+    window.eval(`window.__cap=null; window.__origSheetCall=sheetCall; sheetCall=function(a,p){ window.__cap=p; return Promise.resolve({ok:true,seq:9}); };`);
+    await window.sheetPush(false); await wait(100);
+    ok('R2 H4 sync payload strips license+PINs, keeps user hashes', window.eval('!!window.__cap') && !window.eval('window.__cap.db.settings.license') && !window.eval('window.__cap.db.settings.adminPin') && window.eval('window.__cap.db.users.length')>0 && !!window.eval('window.__cap.db.users[0].hash||window.__cap.db.users[0].passwordHash||window.__cap.db.users[0].salt'));
+    window.eval(`sheetCall=window.__origSheetCall; delete DB.settings.adminPin; delete DB.settings.staffPin;`);
+    ok('R2 H5 future-ts record blocked by tombstone', window.eval(`tombstoneBlocks({id:'x1',ts:Date.now()+10*365*86400000},{x1:Date.now()})`)===true);
+    const _merged = window.eval(`mergeProductRecords({id:'p1',name:'A',ts:1000,stock:7,batches:[{id:'b1',qty:7,origQty:10,cost:5}]},{id:'p1',name:'A',ts:2000,stock:8,batches:[{id:'b1',qty:8,origQty:10,cost:5}]})`);
+    ok('R2 H12 concurrent batch merge takes min qty', _merged.batches[0].qty===7 && _merged.stock===7, JSON.stringify(_merged.batches));
+    resetDB(); await loginAdmin(); mkProd('prd-r2-2','R2 Restore',5,100);
+    window.eval(`DB.products[0].batches[0].qty=3; DB.products[0].stock=3; restoreStockToBatch(DB.products[0],2,100,'sale reversal');`);
+    ok('R2 M4 restoreStockToBatch never raises origQty', DBget().products[0].batches[0].qty===5 && DBget().products[0].batches[0].origQty===5);
+    // H6 validate
+    ok('R2 H6 restore deep-validate rejects bad shapes', window.eval(`validateRestoreData({settings:{},sales:'x',payments:[],purchases:[],customers:[],suppliers:[],products:[],users:[]})`)!=='' && window.eval(`validateRestoreData({settings:{},sales:[{items:'x'}],payments:[],purchases:[],customers:[],suppliers:[],products:[],users:[]})`)!=='' && window.eval(`validateRestoreData({settings:{},sales:[],payments:[],purchases:[],customers:[],suppliers:[],products:[],users:[]})`)==='');
+    // H8 dedupe suppliers
+    resetDB(); await loginAdmin();
+    window.eval(`DB.suppliers=[{id:'sup-a',name:'Acme Traders',phone:'',opening:1000,openingDir:'owed',ts:1000},{id:'sup-b',name:'acme traders',phone:'0300-123',opening:400,openingDir:'advance',ts:2000}];
+      DB.payments=[{id:'pay-a',no:'R1',date:todayStr(),ts:1,type:'out',amount:100,method:'cash',status:'cleared',kind:'supplier',accountId:'sup-a',accountName:'Acme Traders'}];
+      DB.cheques=[{id:'chq-a',partyType:'supplier',partyId:'sup-a',partyName:'Acme Traders',amount:50,status:'pending'}];
+      DB.journals=[{id:'jr-a',fromAccountId:'sup-a',toAccountId:'CASH',amount:10,date:todayStr(),ts:1}];
+      dedupeSuppliersByName();`);
+    const _sup = DBget().suppliers;
+    ok('R2 H8 dedupe suppliers merges opening/phone + repoints pay/cheque/journal', _sup.length===1 && _sup[0].id==='sup-b' && _sup[0].opening===600 && _sup[0].openingDir==='owed' && _sup[0].phone==='0300-123' && DBget().payments[0].accountId==='sup-b' && DBget().cheques[0].partyId==='sup-b' && DBget().journals[0].fromAccountId==='sup-b', JSON.stringify(_sup));
+    // H9 hold payments blocked
+    window.eval(`DB.payments.unshift({id:'pay-hold',no:'R2',date:todayStr(),ts:2,type:'in',amount:500,method:'cash',status:'cleared',kind:'hold-advance',accountId:null,accountName:'Buyer'});`);
+    window.delPayment('pay-hold'); window.editPayment('pay-hold'); await wait(100);
+    ok('R2 H9 hold-advance payment edit/delete blocked', DBget().payments.some(p=>p.id==='pay-hold'));
+    // H10+M5 merge products batchless + purchase repoint rule
+    resetDB(); await loginAdmin();
+    window.eval(`DB.products.push({id:'prd-src',name:'Merge Src',sku:'S1',unit:'piece',cost:10,price:20,stock:5,batches:[],active:true,ts:1});
+      DB.products.push({id:'prd-tgt',name:'Merge Tgt',sku:'S2',unit:'piece',cost:10,price:20,stock:3,active:true,ts:1,batches:[{id:'bt-tgt',qty:3,origQty:3,cost:10,date:todayStr(),ref:'opening balance',warehouseId:'wh-shop'}]});
+      DB.products.push({id:'prd-oth',name:'Merge Src',sku:'S3',unit:'piece',cost:10,price:20,stock:1,active:true,ts:1,batches:[{id:'bt-oth',qty:1,origQty:1,cost:10,date:todayStr(),ref:'opening balance',warehouseId:'wh-shop'}]});
+      DB.purchases.push({id:'pur-m5',supplier:'X',date:todayStr(),ts:1,status:'received',total:10,advance:0,items:[{pid:'prd-oth',name:'Merge Src',qty:1,recQty:1,cost:10,unit:'piece'}]});
+      window.__mr=mergeProducts('prd-src','prd-tgt','');`);
+    ok('R2 H10 merge preserves batchless stock', window.eval('window.__mr.ok')===true && DBget().products.find(p=>p.id==='prd-tgt').stock===8, 'stock='+(DBget().products.find(p=>p.id==='prd-tgt')||{}).stock);
+    ok('R2 M5 purchase name-fallback only when pid unresolvable', DBget().purchases[0].items[0].pid==='prd-oth');
+    // M6 delProduct guards + M8 exact duplicate + M9 lock
+    window.eval(`DB.parked.push({id:'park-m6',ts:1,items:[{pid:'prd-tgt',name:'Merge Tgt',qty:1,rate:20,unit:'piece'}]}); DB.products.find(p=>p.id==='prd-tgt').stock=0;`);
+    window.delProduct('prd-tgt'); await wait(50);
+    ok('R2 M6 delProduct blocked by parked reference', DBget().products.some(p=>p.id==='prd-tgt'));
+    window.eval(`openProduct(''); document.getElementById('f-name').value='Merge Tgt'; document.getElementById('f-sku').value='SKU-UNIQUE-9';`);
+    const _pc = DBget().products.length;
+    window.saveProduct(''); await wait(50);
+    ok('R2 M8 exact duplicate product name hard-blocked', DBget().products.length===_pc);
+    window.closeModal();
+    window.eval(`DB.products.find(p=>p.id==='prd-tgt').locked=true;`);
+    window.adjustStock('prd-tgt'); await wait(50);
+    ok('R2 M9 adjustStock respects record lock', !doc.getElementById('adj-qty'));
+    window.eval(`DB.products.find(p=>p.id==='prd-tgt').locked=false;`);
+    // M1/M2/M3 purchases: batch in other product, pid-first, adjust copies fields + status
+    resetDB(); await loginAdmin(); mkProd('prd-p1','Purch Prod',0,50); mkProd('prd-p2','Other Prod',4,50);
+    window.eval(`DB.products.find(p=>p.id==='prd-p2').batches[0].id='bt-shared'; DB.products.find(p=>p.id==='prd-p2').batches[0].expiry='2030-01-01'; DB.products.find(p=>p.id==='prd-p2').batches[0].warehouseId='wh-godown'; DB.products.find(p=>p.id==='prd-p2').batches[0].batchNo='B-9';
+      DB.purchases.push({id:'pur-r2',supplier:'Sup',date:todayStr(),ts:1,status:'partial',goodsTotal:500,landed:0,total:500,advance:0,balance:500,items:[{pid:'prd-p1',name:'Old Name Snapshot',qty:10,recQty:4,returnedQty:6,cost:50,unit:'piece',amount:200,batchIds:[{bid:'bt-shared',qty:4}]}]});`);
+    window.delPurchase('pur-r2'); await wait(100);
+    ok('R2 M2 delPurchase reverses batch wherever it lives', DBget().purchases.length===0 && DBget().products.find(p=>p.id==='prd-p2').stock===0, 'stock='+(DBget().products.find(p=>p.id==='prd-p2')||{}).stock);
+    window.eval(`DB.products.find(p=>p.id==='prd-p2').batches[0].qty=4; DB.products.find(p=>p.id==='prd-p2').stock=4;
+      DB.purchases.push({id:'pur-r3',supplier:'Sup',date:todayStr(),ts:1,status:'partial',goodsTotal:500,landed:0,total:500,advance:0,balance:500,items:[{pid:'prd-p1',name:'Old Name Snapshot',qty:10,recQty:2,returnedQty:6,cost:50,unit:'piece',amount:100,batchIds:[{bid:'bt-shared',qty:2}]}]});
+      adjustReceived('pur-r3'); document.getElementById('ar-0').value='4';`);
+    window.doAdjustReceived('pur-r3'); await wait(100);
+    const _p1 = DBget().products.find(p=>p.id==='prd-p1');
+    const _nb = (_p1.batches||[]).find(b=>b.qty===2);
+    ok('R2 M1/M3 adjust-received pid-first, new batch copies expiry/batchNo/warehouse, status uses returnedQty', !!_nb && _nb.expiry==='2030-01-01' && _nb.batchNo==='B-9' && _nb.warehouseId==='wh-godown' && DBget().purchases[0].status==='received', JSON.stringify(_p1.batches)+' status='+DBget().purchases[0].status);
+    // M12 rename cascade + M13 delHold + M16 ts bumps
+    resetDB(); await loginAdmin();
+    window.eval(`DB.suppliers.push({id:'sup-rn',name:'Old Sup',phone:'',opening:0,ts:1});
+      DB.payments.push({id:'pay-rn',no:'R9',date:todayStr(),ts:1,type:'out',amount:10,method:'cash',status:'cleared',kind:'supplier',accountId:null,accountName:'Old Sup'});
+      DB.cheques.push({id:'chq-rn',partyType:'supplier',partyId:null,partyName:'Old Sup',amount:10,status:'pending',ts:1});
+      openSupplier('sup-rn'); document.getElementById('sup-name').value='New Sup';`);
+    window.saveSupplier('sup-rn'); await wait(100);
+    ok('R2 M12 supplier rename cascades name-only payment + cheque', DBget().payments[0].accountName==='New Sup' && DBget().cheques[0].partyName==='New Sup');
+    window.eval(`DB.holds.push({id:'hold-adv',customerId:null,customerName:'Buyer',date:todayStr(),ts:1,items:[],total:1000,advance:300,status:'active',stockDeducted:false});`);
+    window.delHold('hold-adv'); await wait(50);
+    ok('R2 M13 delHold blocked when advance taken', DBget().holds.some(h=>h.id==='hold-adv'));
+    const _tsBefore = 1;
+    window.eval(`DB.tempLedger.push({id:'tmp-r2',date:todayStr(),ts:${_tsBefore},type:'in',amount:10,desc:'x'}); openTempEntry('tmp-r2'); document.getElementById('te-amt').value='20';`);
+    window.saveTempEntry('tmp-r2'); await wait(50);
+    ok('R2 M16 temp entry edit bumps ts', DBget().tempLedger[0].ts>_tsBefore);
+    window.eval(`DB.sales.push({id:'sale-casc',no:'INV-C1',date:todayStr(),ts:1,customerId:null,customerName:'W',items:[{pid:'prd-x',name:'Old P',qty:1,unit:'piece',rate:1,cost:0,amount:1}],total:1,paid:1,due:0,cashPaid:1,method:'cash'}); cascadeProductName('prd-x','New P');`);
+    ok('R2 M16 cascadeProductName bumps touched record ts', DBget().sales[0].items[0].name==='New P' && DBget().sales[0].ts>1);
+    // M17 payment edit preserve account + M18 reports + M20 profit groups + L12/L19
+    resetDB(); await loginAdmin();
+    window.eval(`DB.payments.push({id:'pay-m17',no:'R17',date:todayStr(),ts:1,type:'in',amount:100,method:'cash',status:'cleared',kind:'customer',accountId:'cus-gone',accountName:'Gone Customer'});`);
+    window.openPayment('in','','pay-m17','customer'); await wait(100);
+    ok('R2 M17 payment edit preserves current account option', doc.getElementById('p-acc').value==='cus-gone', 'val='+doc.getElementById('p-acc').value);
+    window.closeModal();
+    window.eval(`DB.sales=[
+      {id:'s-cash',no:'INV-1',date:todayStr(),ts:1,customerId:null,customerName:'W',items:[{pid:'',name:'A',qty:1,unit:'piece',rate:1000,cost:600,amount:1000}],subtotal:1000,discount:100,total:900,paid:900,due:0,cashPaid:900,method:'cash',cashier:'C1'},
+      {id:'s-bank',no:'INV-2',date:todayStr(),ts:2,customerId:null,customerName:'W',items:[{pid:'',name:'A',qty:1,unit:'piece',rate:500,cost:300,amount:500}],subtotal:500,discount:0,total:500,paid:500,due:0,cashPaid:0,method:'bank',cashier:'C1'},
+      {id:'s-cred',no:'INV-3',date:todayStr(),ts:3,customerId:'cus-1',customerName:'Cust',items:[{pid:'',name:'A',qty:1,unit:'piece',rate:800,cost:500,amount:800}],subtotal:800,discount:0,total:800,paid:300,due:500,cashPaid:300,method:'credit',cashier:'C1'}];
+      repFrom=todayStr(); repTo=todayStr(); hideAmounts=false;`);
+    const _repHtml = window.eval(`vReports()`);
+    ok('R2 M18 reports cash=cashPaid bank=paid-cashPaid credit=due', _repHtml.includes('Cash Sales') && _repHtml.includes(window.fmt(1200)) && _repHtml.includes(window.fmt(500)) && _repHtml.includes(window.fmt(500)), 'cash1200/bank500/due500');
+    const _pg = window.eval(`ac_profitGroups(todayStr(),todayStr())`);
+    ok('R2 M20 profit groups sales net of discount', _pg.byProduct[0].sales===2200 && _pg.byParty.reduce((a,r)=>a+r.sales,0)===2200, JSON.stringify(_pg.byProduct));
+    window.eval(`DB.payments.push({id:'pay-nan',no:'RN',date:todayStr(),ts:1,type:'in',amount:'x',method:'cash',status:'cleared',accountId:null,accountName:'N'}); cashRecon();`);
+    ok('R2 L12 cashRecon NaN guard', !(doc.getElementById('modal-root').innerHTML||'').includes('NaN'));
+    window.closeModal();
+    ok('R2 L19 dead savePins removed', window.eval(`typeof savePins`)==='undefined');
+    // M26/M7 settings validate-before-mutate + opening cash clamp
+    window.go('settings'); await wait(300);
+    const _shopBefore = DBget().settings.shopName;
+    window.eval(`document.getElementById('s-name').value='Changed Name'; document.getElementById('s-startdate').value='2999-01-01';`);
+    window.saveSettings(); await wait(100);
+    ok('R2 M26 saveSettings validates before mutating', DBget().settings.shopName===_shopBefore, 'shop='+DBget().settings.shopName);
+    window.eval(`document.getElementById('s-startdate').value=todayStr(); document.getElementById('s-cash').value='-100';`);
+    window.saveSettings(); await wait(100);
+    ok('R2 M7 opening cash clamped >=0 in settings', DBget().settings.openingCash===0);
+    // M27 follow-up push after in-flight edit; M25 quota no push; licence grace; M29 bulk clamp
+    window.eval(`window.__sched=0; window.__origSched=scheduleSheetPush; scheduleSheetPush=function(){ window.__sched++; };
+      window.__origSheetCall2=sheetCall; sheetCall=function(a,p){ DB.savedAt=Number(DB.savedAt||0)+1000; return Promise.resolve({ok:true,seq:10}); };`);
+    await window.sheetPush(false); await wait(100);
+    ok('R2 M27 edit during push schedules follow-up push', window.eval('window.__sched')>=1, 'sched='+window.eval('window.__sched'));
+    window.eval(`sheetCall=window.__origSheetCall2;`);
+    let _quotaOk = false;
+    try {
+      window.eval(`window.__sched=0; window.__origSetItem=Storage.prototype.setItem;
+        Storage.prototype.setItem=function(){ throw new Error('quota'); };`);
+      const _sv = window.eval(`saveDB()`);
+      _quotaOk = (_sv===false && window.eval('window.__sched')===0);
+      window.eval(`Storage.prototype.setItem=window.__origSetItem;`);
+    } catch(e) { _quotaOk = false; }
+    ok('R2 M25 saveDB quota failure does not schedule sync push', _quotaOk);
+    window.eval(`scheduleSheetPush=window.__origSched; DB.settings.license={key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()+86400000};`);
+    ok('R2 licence future lastCheck grace=0 (force recheck)', window.eval(`License.graceDaysLeft()`)===0 && window.eval(`License.canBill()`)===false);
+    resetDB(); await loginAdmin();
+    window.eval(`DB.customers.push({id:'cus-bulk',name:'Bulk Cust',phone:'',village:'',accType:'regular',ledgerType:'regular',creditLimit:500,opening:0,openingDir:'owed',ts:1}); ctr_bulkSel={'cus-bulk':true}; ctr_bulkEditModal();
+      document.getElementById('ctr-bulk-chk-limit').checked=true; document.getElementById('ctr-bulk-limit').value='-500';`);
+    window.ctr_bulkSave(); await wait(100);
+    ok('R2 M29 bulk creditLimit clamped >=0', DBget().customers[0].creditLimit===0);
+  } catch (e) { ok('R2 section threw: ' + (e && e.message || e), false); }
+
   // ================= MOBILE — ≤520px responsive CSS (v1.3.1, 9 Dec 2026) =================
   // jsdom does not apply media queries, so assert the rules exist in the built CSS
   // text and that key views carry no fixed min-width that would overflow a 360px phone.

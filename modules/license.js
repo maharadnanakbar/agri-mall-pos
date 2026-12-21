@@ -107,8 +107,10 @@ var License = (function(){
     // made graceLocked false and let it bill forever offline. 0 grace days
     // left locks billing; data stays viewable.
     if(!lc) return 0;
-    // v1.3.6: future lastCheck (2084 clock jump) clamp — warna grace kabhi
-    // khatam nahi hoti aur recheck kabhi nahi chalta.
+    // v1.3.9: future lastCheck (5 min se zyada aage — 2084 clock jump) par
+    // grace 0: billing lock + recheck force. Pehle clamp kar ke grace
+    // hamesha 7 din rehti thi aur revoked key bhi bill karti rehti thi.
+    if(lc > Date.now() + 5*60*1000) return 0;
     if(lc > Date.now()) lc = Date.now();
     return Math.max(0, 7 - Math.floor((Date.now() - lc) / 86400000));
   }
@@ -228,7 +230,8 @@ var License = (function(){
     var lic = stored();
     if(!lic || !lic.key) return Promise.resolve({ ok:false, reason:"no-key" });
     if(!endpointConfigured()) return Promise.resolve({ ok:false, reason:"no-endpoint" });
-    if(!manual && lic.lastCheck && (Date.now() - Number(lic.lastCheck)) < RECHECK_MS)
+    // v1.3.9: future lastCheck throttle ko hara na sake — recheck force.
+    if(!manual && lic.lastCheck && Number(lic.lastCheck) <= Date.now() + 5*60*1000 && (Date.now() - Number(lic.lastCheck)) < RECHECK_MS)
       return Promise.resolve({ ok:false, reason:"not-due" });
     return callApi("check", { key:lic.key, machineId:machineId() }).then(function(j){
       if(!j || !j.ok){

@@ -408,7 +408,7 @@ function wh_reverseTransfer(transferId){
     note:"Reversal of transfer " + t.id + (t.note ? " — " + t.note : ""),
     by:(session&&session.name)?(session.name+" ("+session.role+")"):(session&&session.role)||"",
     reverses:t.id};
-  t.reversedBy=rev.id; t.reversedAt=Date.now();
+  t.reversedBy=rev.id; t.reversedAt=Date.now(); t.ts=Date.now(); /* v1.3.9 M16 */
   DB.stockTransfers.unshift(rev);
   log("Stock transfer reversed", p.name+" "+fmtNum(qty)+" "+wh_warehouseName(t.toWarehouseId)+" → "+wh_warehouseName(t.fromWarehouseId));
   saveDB();

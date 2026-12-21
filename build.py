@@ -288,7 +288,7 @@ function scheduleLocalSave(){
 }
 try{
   var _saveDB_orig = saveDB;
-  saveDB = function(){ _saveDB_orig(); scheduleLocalSave(); };
+  saveDB = function(){ var _r = _saveDB_orig(); scheduleLocalSave(); return _r; }; /* v1.3.9 M25: quota-fail false propagate */
 }catch(e){}
 function bootLocalLoad(){
   if(!IS_TAURI) return;

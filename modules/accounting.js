@@ -910,13 +910,17 @@ function ac_profitGroups(from, to) {
       const p = ac_prodForItem(it);
       const comp = (p && p.manufacturer) || "— No company —";
       const cat = (p && p.category) || "— No category —";
+      /* v1.3.9 M20: group sales discount ke BAAD (net) — party sales
+         (sale total) aur P&L se milti hai; pehle gross thi, profit net,
+         margin aur totals aapas me nahi milte thay. */
+      const netAmt = amt - discShare;
       const c1 = byCompany[comp] = byCompany[comp] || { key: comp, sales: 0, cogs: 0, profit: 0, qty: 0 };
-      c1.sales += amt; c1.cogs += cogs; c1.profit += prof; c1.qty += Number(it.qty) || 0;
+      c1.sales += netAmt; c1.cogs += cogs; c1.profit += prof; c1.qty += Number(it.qty) || 0;
       const c2 = byCategory[cat] = byCategory[cat] || { key: cat, sales: 0, cogs: 0, profit: 0, qty: 0 };
-      c2.sales += amt; c2.cogs += cogs; c2.profit += prof; c2.qty += Number(it.qty) || 0;
+      c2.sales += netAmt; c2.cogs += cogs; c2.profit += prof; c2.qty += Number(it.qty) || 0;
       const k3 = it.pid || it.name;
       const c3 = byProduct[k3] = byProduct[k3] || { key: k3, name: it.name, unit: it.unit || "", company: comp, category: cat, sales: 0, cogs: 0, profit: 0, qty: 0 };
-      c3.sales += amt; c3.cogs += cogs; c3.profit += prof; c3.qty += Number(it.qty) || 0;
+      c3.sales += netAmt; c3.cogs += cogs; c3.profit += prof; c3.qty += Number(it.qty) || 0;
       pr.cogs += cogs;
     });
   });
