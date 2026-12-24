@@ -1214,7 +1214,9 @@ function openRestore(input){
          doosri) settings kabhi overwrite na karein. */
       const keepLic=DB.settings.license, keepSheetSync=DB.settings.sheetSync,
             keepCentralSeq=DB.settings.centralSeq, keepSyncMode=DB.settings.syncMode,
-            keepSheetUrl=DB.settings.sheetUrl;
+            keepSheetUrl=DB.settings.sheetUrl,
+            keepDrivePath=DB.settings.driveFolderPath, keepDriveDaily=DB.settings.driveDaily,
+            keepLastDriveAt=DB.settings.lastDriveAt;
       const localIds=new Set();
       ["sales","payments","purchases","customers","suppliers","holds","parked","tempLedger","products","warehouses","companies","stockTransfers","stockMoves","cheques","journals","users","loginHistory"].forEach(k=>{
         (DB[k]||[]).forEach(x=>{ if(x&&x.id) localIds.add(x.id); });
@@ -1238,6 +1240,8 @@ function openRestore(input){
         DB.settings.license=keepLic; DB.settings.sheetSync=keepSheetSync;
         DB.settings.centralSeq=keepCentralSeq; DB.settings.syncMode=keepSyncMode;
         DB.settings.sheetUrl=keepSheetUrl;
+        DB.settings.driveFolderPath=keepDrivePath; DB.settings.driveDaily=keepDriveDaily;
+        DB.settings.lastDriveAt=keepLastDriveAt;
         migrateDB(); dedupeInvoiceNos(); dedupeReceiptNos(); applyTombstones();
         const _err2=validateRestoreData(DB);
         if(_err2) throw new Error(_err2);
@@ -1311,7 +1315,11 @@ function sheetPush(auto, _retried){
      license key/PIN server sheet me kabhi na jayein. User password HASHES
      rehte hain: doosre device par wahi login chalna isi par hai. */
   const _syncDb=JSON.parse(JSON.stringify(DB));
-  if(_syncDb.settings){ delete _syncDb.settings.license; delete _syncDb.settings.adminPin; delete _syncDb.settings.staffPin; }
+  if(_syncDb.settings){ delete _syncDb.settings.license; delete _syncDb.settings.adminPin; delete _syncDb.settings.staffPin;
+    /* v1.3.10: device-local Drive settings server par nahi jati — doosre
+       device ka path is device par kabhi na aaye, aur server copy khaali
+       ho to merge local path na mitaye. */
+    delete _syncDb.settings.driveFolderPath; delete _syncDb.settings.driveDaily; delete _syncDb.settings.lastDriveAt; }
   const payload={savedAt:DB.savedAt||Date.now(), db:_syncDb};
   /* M-S11: har push attempt ka apna pushId; jab tak payload (savedAt) wahi hai,
      retry wahi id dobara bhejta hai taake server duplicate write ko dedupe kare. */
@@ -1437,9 +1445,13 @@ function mergeSheetDB(remote, remoteSavedAt){
       if((!DB.settings.theme||DB.settings.theme.preset==="default")&&rs.theme&&rs.theme.preset&&rs.theme.preset!=="default") DB.settings.theme=rs.theme;
       ["shopName","shopNameUrdu","phones","address"].forEach(k=>{ if(!(DB.settings[k]||"").trim()&&(rs[k]||"").trim()) DB.settings[k]=rs[k]; });
       /* Shared shop settings: remote copy nayi ho (savedAt zyada) to shared
-         keys remote se lein — device-local (license/sync) kabhi nahi. */
+         keys remote se lein — device-local kabhi nahi: license/sync ke
+         saath driveFolderPath/driveDaily/lastDriveAt bhi har device ke
+         apne hain (v1.3.10 fix, 24 Dec 2026: PC par Drive path save karne
+         ke baad sync merge server ki khaali copy se path+checkbox mita
+         deta tha). */
       if(Number(remoteSavedAt||0)>Number(local.savedAt||0)){
-        ["openingCash","invoicePrefix","startDate","billLang","chequeAlertDays","driveFolderPath","driveDaily"].forEach(k=>{
+        ["openingCash","invoicePrefix","startDate","billLang","chequeAlertDays"].forEach(k=>{
           if(rs[k]!==undefined) DB.settings[k]=rs[k];
         });
         if(rs.warehouse) DB.settings.warehouse=rs.warehouse;
@@ -5301,12 +5313,16 @@ function doWipeAll(){
     const bakAt=DB.settings.lastBackupAt, keepStart=DB.settings.startDate;
     const keepLic=DB.settings.license, keepSheetSync=DB.settings.sheetSync,
           keepCentralSeq=DB.settings.centralSeq, keepSyncMode=DB.settings.syncMode,
-          keepSheetUrl=DB.settings.sheetUrl, keepLastMerged=DB.settings.lastMergedFileVersion;
+          keepSheetUrl=DB.settings.sheetUrl, keepLastMerged=DB.settings.lastMergedFileVersion,
+          keepDrivePath=DB.settings.driveFolderPath, keepDriveDaily=DB.settings.driveDaily,
+          keepLastDriveAt=DB.settings.lastDriveAt;
     DB=seedDB(); Object.assign(DB.settings, shop);
     DB.settings.lastBackupAt=bakAt; DB.settings.startDate=keepStart;
     DB.settings.license=keepLic; DB.settings.sheetSync=keepSheetSync;
     DB.settings.centralSeq=keepCentralSeq; DB.settings.syncMode=keepSyncMode;
     DB.settings.sheetUrl=keepSheetUrl; DB.settings.lastMergedFileVersion=keepLastMerged;
+    DB.settings.driveFolderPath=keepDrivePath; DB.settings.driveDaily=keepDriveDaily;
+    DB.settings.lastDriveAt=keepLastDriveAt;
     DB.users=keepUsers; DB.deleted=keepDeleted;
     wipedIds.forEach(id=>recordDelete(id));
     log("All data wiped","");

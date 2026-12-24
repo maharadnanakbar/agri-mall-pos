@@ -558,6 +558,21 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('mergeSheetDB keeps local sale-OFF over stale sheet ON', afterB && afterB.active === false, 'active=' + (afterB && afterB.active));
       afterB.active = true; // restore
 
+      // (b2) v1.3.10: device-local Drive settings sync merge me kabhi na mitein
+      // (24 Dec 2026 PC bug: path save -> sync load -> path+checkbox khaali)
+      DBget().settings.driveFolderPath = 'G:\\My Drive\\Akbar Sons POS Shop Data';
+      DBget().settings.driveDaily = true;
+      DBget().settings.lastDriveAt = 123456789;
+      DBget().savedAt = Date.now() - 60000;
+      const remoteDrive = { products: [], sales: [], payments: [], purchases: [], customers: [], suppliers: [], holds: [], parked: [], tempLedger: [], logs: [], deleted: [],
+        settings: { shopName: DBget().settings.shopName, driveFolderPath: '', driveDaily: false, lastDriveAt: null, billLang: 'ur' } };
+      window.mergeSheetDB(remoteDrive, Date.now());
+      ok('v1.3.10 merge: local driveFolderPath barkarar', DBget().settings.driveFolderPath === 'G:\\My Drive\\Akbar Sons POS Shop Data', DBget().settings.driveFolderPath);
+      ok('v1.3.10 merge: driveDaily checkbox barkarar', DBget().settings.driveDaily === true);
+      ok('v1.3.10 merge: lastDriveAt barkarar', DBget().settings.lastDriveAt === 123456789);
+      ok('v1.3.10 merge: shared setting (billLang) remote se aayi', DBget().settings.billLang === 'ur');
+      DBget().settings.billLang = 'en'; DBget().settings.driveFolderPath = ''; DBget().settings.driveDaily = false; DBget().settings.lastDriveAt = null;
+
       // (c) doReceive / doPurchaseReturn bump purchase ts
       DBget().products.unshift({ id: 'test-prd-135', ts: Date.now(), name: 'TEST TS ITEM', sku: 'SKU-TEST135', category: 'General', manufacturer: 'TEST', unit: 'kg', cost: 100, price: 120, stock: 0, batches: [], alertQty: 5, batchNo: '', mfg: '', exp: '', notes: '', active: true });
       const purTs = Date.now() - 100000;
