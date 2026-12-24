@@ -21,9 +21,11 @@
    The app calls it with the same POST pattern as the sheet sync
    (Content-Type: text/plain, no CORS preflight).
 
-   Offline grace: if a periodic check fails (no internet), billing keeps
-   working for 7 days from the last successful check, then locks until a
-   check succeeds. A "revoked"/"expired" answer from the server overrides
+   Offline grace (1-YEAR only): if a periodic check fails (no internet),
+   billing keeps working for 7 days from the last successful check, then
+   locks until a check succeeds. LIFETIME never grace-locks (v1.3.10,
+   Akbar 24 Dec 2026): the background check still runs for revocation +
+   2-device limit, but a failed/offline check never stops billing. A "revoked"/"expired" answer from the server overrides
    local state immediately. A licence record with NEITHER lastCheck NOR
    activatedAt fails CLOSED (grace exhausted, billing locked) — it must
    never bill on an unverifiable record.
@@ -120,8 +122,14 @@ var License = (function(){
     if(lic.status === "expired") return { state:"expired", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:0, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.status === "revoked") return { state:"revoked", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:null, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.type === "lifetime"){
-      var gL = graceDaysLeft();
-      return { state:"active", type:"lifetime", expiresAt:null, daysLeft:null, graceLocked:(gL !== null && gL <= 0), lastCheck:lic.lastCheck || null };
+      // v1.3.10 (Akbar, 24 Dec 2026): lifetime par offline/check-fail se
+      // billing KABHI lock nahi hogi — purana ya future (2084 clock)
+      // lastCheck bhi nahi. Background check phir bhi chalta hai:
+      // server revoked confirm kare to upar wala revoked state lock
+      // karta hai. Sirf bilkul unverifiable record (na lastCheck, na
+      // activatedAt — hand-made/corrupt) fail-closed rehta hai.
+      var unverifiable = !(Number(lic.lastCheck || 0) || Number(lic.activatedAt || 0));
+      return { state:"active", type:"lifetime", expiresAt:null, daysLeft:null, graceLocked:unverifiable, lastCheck:lic.lastCheck || null };
     }
     var exp = Number(lic.expiresAt || 0);
     if(!exp) return { state:"setup", type:lic.type, expiresAt:null, daysLeft:null, graceLocked:false, lastCheck:lic.lastCheck || null };

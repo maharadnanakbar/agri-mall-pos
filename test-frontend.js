@@ -249,7 +249,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     ok('thermal print fn exists', typeof window.printThermalSale === 'function');
     ok('thermal 80mm CSS', html.indexOf('.receipt.w80') >= 0);
     // v1.3.3: dynamic statusbar version
-    ok('statusbar shows v1.3.9-desktop', html.indexOf('v1.3.9-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
+    ok('statusbar shows v1.3.10-desktop', html.indexOf('v1.3.10-desktop') >= 0 && html.indexOf('__APP_VERSION__') < 0);
     // v1.3.1: cash hides with hideAmounts, no double Rs
     const updFn = (window.updateStatusBar || '').toString();
     ok('statusbar cash respects hideAmounts', updFn.indexOf("'***'") >= 0 && updFn.indexOf('hideAmounts') >= 0);
@@ -2143,12 +2143,24 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
       ok('LIC revoked statusText', L.statusText().indexOf('revoke') >= 0);
       ok('LIC no trial state in code', L.getStatus.toString().indexOf('trial') < 0 && L.isActive.toString().indexOf('trial') < 0);
 
-      // offline grace: 7 days from lastCheck
+      // v1.3.10: lifetime par offline grace lock NAHI (Akbar 24 Dec 2026);
+      // 1-year par 7-day grace lock pehle jaisa.
       setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 3 * DAY });
-      ok('LIC grace: 3 days offline still bills', L.canBill() === true && L.graceDaysLeft() === 4);
+      ok('LIC lifetime: 3 days offline bills', L.canBill() === true && L.graceDaysLeft() === 4);
       setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 8 * DAY });
-      ok('LIC grace: 8 days offline locks billing', L.getStatus().graceLocked === true && L.canBill() === false);
-      ok('LIC grace lock message', L.lockMessage().indexOf('7 din') >= 0);
+      ok('LIC lifetime: 8 days offline bhi billing open', L.getStatus().graceLocked === false && L.canBill() === true);
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now - 400 * DAY, expiresAt: null, status: 'active', lastCheck: now - 365 * DAY });
+      ok('LIC lifetime: 1 saal offline bhi billing open', L.canBill() === true && L.requireBilling() === true);
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now + 58 * 365 * DAY });
+      ok('LIC lifetime: future lastCheck (2084) bhi billing open', L.getStatus().graceLocked === false && L.canBill() === true);
+      setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 30 * DAY });
+      L.updateBanner();
+      ok('LIC lifetime: purana check, banner hidden', doc.getElementById('license-banner').classList.contains('hidden'));
+      setLic({ key: LIC, type: 'year', activatedAt: now - 10 * DAY, expiresAt: now + 300 * DAY, status: 'active', lastCheck: now - 8 * DAY });
+      ok('LIC year: 8 days offline locks billing (pehle jaisa)', L.getStatus().graceLocked === true && L.canBill() === false);
+      ok('LIC year grace lock message', L.lockMessage().indexOf('7 din') >= 0);
+      L.updateBanner();
+      ok('LIC year: grace lock banner aata hai', !doc.getElementById('license-banner').classList.contains('hidden'));
 
       // billing-lock gate on saveSale (end to end)
       setLic({ key: LIC, type: 'year', activatedAt: now - 400 * DAY, expiresAt: now - 10 * DAY, status: 'active', lastCheck: now });
@@ -4015,7 +4027,7 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     } catch(e) { _quotaOk = false; }
     ok('R2 M25 saveDB quota failure does not schedule sync push', _quotaOk);
     window.eval(`scheduleSheetPush=window.__origSched; DB.settings.license={key:'AMPOS-TEST-SHOP-ABCD-LZZB',type:'lifetime',activatedAt:Date.now(),expiresAt:null,status:'active',lastCheck:Date.now()+86400000};`);
-    ok('R2 licence future lastCheck grace=0 (force recheck)', window.eval(`License.graceDaysLeft()`)===0 && window.eval(`License.canBill()`)===false);
+    ok('R2 lifetime future lastCheck: grace=0 lekin billing open (v1.3.10)', window.eval(`License.graceDaysLeft()`)===0 && window.eval(`License.canBill()`)===true);
     resetDB(); await loginAdmin();
     window.eval(`DB.customers.push({id:'cus-bulk',name:'Bulk Cust',phone:'',village:'',accType:'regular',ledgerType:'regular',creditLimit:500,opening:0,openingDir:'owed',ts:1}); ctr_bulkSel={'cus-bulk':true}; ctr_bulkEditModal();
       document.getElementById('ctr-bulk-chk-limit').checked=true; document.getElementById('ctr-bulk-limit').value='-500';`);

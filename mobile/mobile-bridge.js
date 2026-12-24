@@ -1,5 +1,5 @@
 /* ============================================================================
- * MOBILE BRIDGE (Capacitor / Android) — Agri Mall POS v1.3.9-mobile
+ * MOBILE BRIDGE (Capacitor / Android) — Agri Mall POS v1.3.10-mobile
  * ----------------------------------------------------------------------------
  * Loads ONLY when a Capacitor runtime is present AND no real Tauri runtime
  * exists. On desktop Tauri the real window.__TAURI__ already exists, so this
@@ -83,7 +83,7 @@
   }
 
   window.__TAURI__ = { core: { invoke: mobileInvoke } };
-  try { window.__MOBILE_POS__ = "1.3.9"; } catch (e) {}
+  try { window.__MOBILE_POS__ = "1.3.10"; } catch (e) {}
   /* Mobile marker class so mobile-only CSS can scope itself (and undo any
      desktop-Tauri-only styling that keys off the faked __TAURI__). */
   try { document.documentElement.classList.add("mobile-pos"); } catch (e) {}

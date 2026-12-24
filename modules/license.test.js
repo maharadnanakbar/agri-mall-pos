@@ -107,8 +107,29 @@ function wait(ms) { return new Promise(r => setTimeout(r, ms)); }
     // offline grace: 7 days from lastCheck
     setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 3 * DAY });
     ok('grace: 3 days offline still bills', L.canBill() === true && L.graceDaysLeft() === 4);
+    // v1.3.10 (Akbar 24 Dec 2026): lifetime par offline/check-fail se
+    // billing KABHI lock nahi — chahe lastCheck kitna hi purana ho.
     setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 8 * DAY });
-    ok('grace: 8 days offline locks billing', L.getStatus().graceLocked === true && L.canBill() === false);
+    ok('lifetime: 8 days offline still bills (no grace lock)', L.getStatus().graceLocked === false && L.canBill() === true);
+    setLic({ key: LIC, type: 'lifetime', activatedAt: now - 400 * DAY, expiresAt: null, status: 'active', lastCheck: now - 365 * DAY });
+    ok('lifetime: 1 saal offline bhi billing open', L.getStatus().graceLocked === false && L.canBill() === true && L.requireBilling() === true);
+    // 2084 clock jump: future lastCheck par bhi lifetime lock nahi
+    setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now + 58 * 365 * DAY });
+    ok('lifetime: future lastCheck (2084 clock) bhi billing open', L.getStatus().graceLocked === false && L.canBill() === true);
+    // banner bhi lifetime par "billing band" wala nahi aata
+    setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'active', lastCheck: now - 30 * DAY });
+    L.updateBanner();
+    ok('lifetime: purana check, banner hidden', doc.getElementById('license-banner').classList.contains('hidden'));
+    // lifetime revoked phir bhi lock (server confirm kare to)
+    setLic({ key: LIC, type: 'lifetime', activatedAt: now - 10 * DAY, expiresAt: null, status: 'revoked', lastCheck: now - 30 * DAY });
+    ok('lifetime revoked -> lock rehta hai', L.getStatus().state === 'revoked' && L.canBill() === false);
+    // 1-YEAR ka behaviour bilkul pehle jaisa: grace khatam = lock + banner
+    setLic({ key: LIC, type: 'year', activatedAt: now - 10 * DAY, expiresAt: now + 300 * DAY, status: 'active', lastCheck: now - 8 * DAY });
+    ok('year: 8 days offline locks billing (pehle jaisa)', L.getStatus().graceLocked === true && L.canBill() === false);
+    L.updateBanner();
+    ok('year: grace lock banner aata hai', !doc.getElementById('license-banner').classList.contains('hidden') && doc.getElementById('license-banner').textContent.indexOf('billing band hai') >= 0);
+    setLic({ key: LIC, type: 'year', activatedAt: now - 10 * DAY, expiresAt: now + 300 * DAY, status: 'active', lastCheck: now - 3 * DAY });
+    ok('year: 3 days offline still bills', L.canBill() === true && L.graceDaysLeft() === 4);
 
     // v1.3.1: daysLeft exact (floor) + expiry at the real time, not a day late
     setLic({ key: LIC, type: 'year', activatedAt: now, expiresAt: now + 5 * 3600000, status: 'active', lastCheck: now });

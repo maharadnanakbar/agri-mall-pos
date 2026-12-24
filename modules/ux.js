@@ -107,7 +107,7 @@ const UX_ARTICLES = [
    steps:["Pehli dafa app kholein to Welcome screen par license key likh kar Activate dabayein — is ke liye ek dafa internet chahiye.",
     "Activate hone ke baad key aap ke device par save ho jati hai — har dafa internet ki zaroorat nahi.",
     "Net band ho to app 7 din tak poori chalti hai (billing, sale, stock — sab). Data device par mehfooz rehta hai.",
-    "7 din se zyada net na ho to billing band ho jayegi (lock) — purana data phir bhi dekh sakte hain. Net aate hi license khud check ho kar billing khul jayegi.",
+    "7 din se zyada net na ho to 1-year license par billing band ho jayegi (lock) — purana data phir bhi dekh sakte hain. Lifetime license par billing kabhi band nahi hoti, net ho ya na ho. Net aate hi license khud check ho jata hai.",
     "Sync bhi aisa hi hai — net na ho to data device me rehta hai, net aate hi phone aur PC khud sync ho jate hain.",
     "License dobara check karni ho to Settings > License me 'License dobara check karein' dabayein."],
    tip:"Roz ka backup phir bhi lein — backup aap ke data ki hifazat hai, license ka us se koi lena dena nahi."},

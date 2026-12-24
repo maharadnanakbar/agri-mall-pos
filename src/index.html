@@ -565,7 +565,7 @@ html.mobile-pos .kbd-hint{display:none !important}
   <span id="st-drive">Drive: —</span>
   <span class="sp"></span>
   <span id="st-clock"></span>
-  <span id="st-ver">Agri Mall POS • v1.3.9-desktop</span>
+  <span id="st-ver">Agri Mall POS • v1.3.10-desktop</span>
 </div>
 
 <div id="modal-root" class=""></div>
@@ -573,7 +573,7 @@ html.mobile-pos .kbd-hint{display:none !important}
 <div id="toast-root"></div>
 <div id="print-area"></div>
 
-<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.9","version":1}</script>
+<script id="embedded-db" type="application/json">{"sales":[],"payments":[],"purchases":[],"customers":[],"suppliers":[],"holds":[],"parked":[],"tempLedger":[],"logs":[],"products":[],"deleted":[],"warehouses":[{"id":"wh-shop","name":"Shop","type":"shop","address":"","active":true,"ts":1795012452558},{"id":"wh-godown","name":"Godown","type":"godown","address":"","active":true,"ts":1795012452558}],"companies":[],"stockTransfers":[],"cheques":[],"journals":[],"users":[],"loginHistory":[],"settings":{"shopName":"","address":"","phones":"","invoicePrefix":"INV","startDate":"","openingCash":0,"lastBackupAt":null,"driveClientId":"","driveLinked":false,"driveEmail":"","driveDaily":false,"lastDriveAt":null,"sheetUrl":"","sheetSync":false,"lastSheetAt":null,"dealerLicence":"","logo":"","setupDone":false,"billLang":"en","shopNameUrdu":"","warehouse":{"expiryWarnDays":30},"chequeAlertDays":7,"theme":{"preset":"default","primary":"#0e5c3f","accent":"#a86a12"},"driveFolderPath":""},"savedAt":0,"fileVersion":"saas-1.3.10","version":1}</script>
 <script>
 "use strict";
 /* ================================================================
@@ -5631,9 +5631,11 @@ function saveSetup(){
    The app calls it with the same POST pattern as the sheet sync
    (Content-Type: text/plain, no CORS preflight).
 
-   Offline grace: if a periodic check fails (no internet), billing keeps
-   working for 7 days from the last successful check, then locks until a
-   check succeeds. A "revoked"/"expired" answer from the server overrides
+   Offline grace (1-YEAR only): if a periodic check fails (no internet),
+   billing keeps working for 7 days from the last successful check, then
+   locks until a check succeeds. LIFETIME never grace-locks (v1.3.10,
+   Akbar 24 Dec 2026): the background check still runs for revocation +
+   2-device limit, but a failed/offline check never stops billing. A "revoked"/"expired" answer from the server overrides
    local state immediately. A licence record with NEITHER lastCheck NOR
    activatedAt fails CLOSED (grace exhausted, billing locked) — it must
    never bill on an unverifiable record.
@@ -5730,8 +5732,14 @@ var License = (function(){
     if(lic.status === "expired") return { state:"expired", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:0, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.status === "revoked") return { state:"revoked", type:lic.type || null, expiresAt:lic.expiresAt || null, daysLeft:null, graceLocked:false, lastCheck:lic.lastCheck || null };
     if(lic.type === "lifetime"){
-      var gL = graceDaysLeft();
-      return { state:"active", type:"lifetime", expiresAt:null, daysLeft:null, graceLocked:(gL !== null && gL <= 0), lastCheck:lic.lastCheck || null };
+      // v1.3.10 (Akbar, 24 Dec 2026): lifetime par offline/check-fail se
+      // billing KABHI lock nahi hogi — purana ya future (2084 clock)
+      // lastCheck bhi nahi. Background check phir bhi chalta hai:
+      // server revoked confirm kare to upar wala revoked state lock
+      // karta hai. Sirf bilkul unverifiable record (na lastCheck, na
+      // activatedAt — hand-made/corrupt) fail-closed rehta hai.
+      var unverifiable = !(Number(lic.lastCheck || 0) || Number(lic.activatedAt || 0));
+      return { state:"active", type:"lifetime", expiresAt:null, daysLeft:null, graceLocked:unverifiable, lastCheck:lic.lastCheck || null };
     }
     var exp = Number(lic.expiresAt || 0);
     if(!exp) return { state:"setup", type:lic.type, expiresAt:null, daysLeft:null, graceLocked:false, lastCheck:lic.lastCheck || null };
@@ -9944,7 +9952,7 @@ const UX_ARTICLES = [
    steps:["Pehli dafa app kholein to Welcome screen par license key likh kar Activate dabayein — is ke liye ek dafa internet chahiye.",
     "Activate hone ke baad key aap ke device par save ho jati hai — har dafa internet ki zaroorat nahi.",
     "Net band ho to app 7 din tak poori chalti hai (billing, sale, stock — sab). Data device par mehfooz rehta hai.",
-    "7 din se zyada net na ho to billing band ho jayegi (lock) — purana data phir bhi dekh sakte hain. Net aate hi license khud check ho kar billing khul jayegi.",
+    "7 din se zyada net na ho to 1-year license par billing band ho jayegi (lock) — purana data phir bhi dekh sakte hain. Lifetime license par billing kabhi band nahi hoti, net ho ya na ho. Net aate hi license khud check ho jata hai.",
     "Sync bhi aisa hi hai — net na ho to data device me rehta hai, net aate hi phone aur PC khud sync ho jate hain.",
     "License dobara check karni ho to Settings > License me 'License dobara check karein' dabayein."],
    tip:"Roz ka backup phir bhi lein — backup aap ke data ki hifazat hai, license ka us se koi lena dena nahi."},
