@@ -94,6 +94,16 @@ var License = (function(){
     }
   }
 
+  /* v1.3.10: device type server ko bhejte hain taake PC aur Mobile ki
+     binding alag pehchani jaye aur panel se alag alag reset ho sake.
+     Mobile app (Capacitor) me bridge __MOBILE_POS__ set karta hai. */
+  function deviceType(){
+    try{
+      if(typeof window !== "undefined" && (window.__MOBILE_POS__ || (window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()))) return "mobile";
+    }catch(e){}
+    return "pc";
+  }
+
   /* ---------- state ---------- */
   function stored(){ return (DB.settings && DB.settings.license) || null; }
   function endpoint(){ return LICENSE_ENDPOINT; }
@@ -196,7 +206,7 @@ var License = (function(){
     if(!formatValid(k)) return Promise.resolve({ ok:false, reason:"Key ka format ghalat hai. Key is tarah honi chahiye: AMPOS-XXXX-XXXX-XXXX-XXXX" });
     if(!checksumValid(k)) return Promise.resolve({ ok:false, reason:"Key ghalat hai — harf dobara check karein." });
     if(!endpointConfigured()) return Promise.resolve({ ok:false, reason:"License server abhi set nahi hua — Akbar se rabta karein." });
-    return callApi("activate", { key:k, machineId:machineId() }).then(function(j){
+    return callApi("activate", { key:k, machineId:machineId(), deviceType:deviceType() }).then(function(j){
       if(!j || !j.ok) return { ok:false, reason:(j && j.error) || "Activation fail ho gayi." };
       DB.settings = DB.settings || {};
       DB.settings.license = {
@@ -241,7 +251,7 @@ var License = (function(){
     // v1.3.9: future lastCheck throttle ko hara na sake — recheck force.
     if(!manual && lic.lastCheck && Number(lic.lastCheck) <= Date.now() + 5*60*1000 && (Date.now() - Number(lic.lastCheck)) < RECHECK_MS)
       return Promise.resolve({ ok:false, reason:"not-due" });
-    return callApi("check", { key:lic.key, machineId:machineId() }).then(function(j){
+    return callApi("check", { key:lic.key, machineId:machineId(), deviceType:deviceType() }).then(function(j){
       if(!j || !j.ok){
         if(j && j.status === "revoked"){ applyServerState("revoked", null, null); return { ok:true, status:"revoked" }; }
         if(j && j.status === "expired"){ applyServerState("expired", j.type, j.expiresAt); return { ok:true, status:"expired" }; }
@@ -391,7 +401,7 @@ var License = (function(){
     statusText:statusText, stored:stored, maskedKey:maskedKey, settingsHtml:settingsHtml,
     updateBanner:updateBanner, showActivationScreen:showActivationScreen,
     hideActivationScreen:hideActivationScreen, onActivateClick:onActivateClick,
-    machineId:machineId, endpoint:endpoint, endpointConfigured:endpointConfigured,
+    machineId:machineId, deviceType:deviceType, endpoint:endpoint, endpointConfigured:endpointConfigured,
     callApi:callApi,
     normalizeKey:normalizeKey, formatValid:formatValid, checksumValid:checksumValid,
     keyValid:keyValid, checksumFor:checksumFor

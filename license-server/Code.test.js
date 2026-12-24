@@ -249,6 +249,45 @@ check('login with old pass rejected', post({ action: 'admin', op: 'login', passc
 const ping = get({ action: 'ping' });
 check('ping ok', ping && ping.ok === true && ping.service === 'agri-mall-pos-license', ping);
 
+// ---------- v1.3.10: PC / Mobile alag reset ----------
+const kDev = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Device Shop', type: 'lifetime' } });
+check('device shop issued', kDev.ok === true, kDev);
+check('activate PC typed', post({ action: 'activate', key: kDev.key, machineId: 'm-pc-1', deviceType: 'pc' }).ok === true);
+check('activate Mobile typed', post({ action: 'activate', key: kDev.key, machineId: 'm-mob-1', deviceType: 'mobile' }).ok === true);
+const devList = post({ action: 'admin', op: 'list', passcode: 'newpass99' }).clients.find(c => c.key === kDev.key);
+check('list devices pc+mobile typed', devList.devices.length === 2 && devList.devices[0].type === 'pc' && devList.devices[1].type === 'mobile', devList.devices);
+check('list devices lastSeen hai', devList.devices.every(d => d.lastSeen > 0), devList.devices);
+const secondPc = post({ action: 'activate', key: kDev.key, machineId: 'm-pc-2', deviceType: 'pc' });
+check('dusra PC limit error', secondPc.ok === false && /PC pehle se active/.test(secondPc.error || ''), secondPc);
+const secondMob = post({ action: 'check', key: kDev.key, machineId: 'm-mob-2', deviceType: 'mobile' });
+check('dusra Mobile limit error', secondMob.ok === false && /Mobile pehle se active/.test(secondMob.error || ''), secondMob);
+// PC reset: mobile barkarar
+const rstPc = post({ action: 'admin', op: 'resetMachine', passcode: 'newpass99', key: kDev.key, device: 'pc' });
+check('PC reset ok, 1 removed 1 remaining', rstPc.ok === true && rstPc.removed === 1 && rstPc.remaining === 1, rstPc);
+check('PC reset ke baad mobile check chalta hai', post({ action: 'check', key: kDev.key, machineId: 'm-mob-1', deviceType: 'mobile' }).ok === true);
+check('PC reset ke baad naya PC bind hota hai', post({ action: 'activate', key: kDev.key, machineId: 'm-pc-2', deviceType: 'pc' }).ok === true);
+// Mobile reset: PC barkarar
+const rstMob = post({ action: 'admin', op: 'resetMachine', passcode: 'newpass99', key: kDev.key, device: 'mobile' });
+check('Mobile reset ok, 1 removed 1 remaining', rstMob.ok === true && rstMob.removed === 1 && rstMob.remaining === 1, rstMob);
+check('Mobile reset ke baad PC check chalta hai', post({ action: 'check', key: kDev.key, machineId: 'm-pc-2', deviceType: 'pc' }).ok === true);
+check('Mobile reset ke baad naya mobile bind hota hai', post({ action: 'activate', key: kDev.key, machineId: 'm-mob-2', deviceType: 'mobile' }).ok === true);
+// purani bina-type binding migrate hoti hai, tootti nahi
+const kOld = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Old Binding Shop', type: 'lifetime' } });
+post({ action: 'activate', key: kOld.key, machineId: 'm-old-pc' });
+post({ action: 'check', key: kOld.key, machineId: 'm-old-mob' });
+const oldList = post({ action: 'admin', op: 'list', passcode: 'newpass99' }).clients.find(c => c.key === kOld.key);
+check('purani bindings unknown type', oldList.devices.length === 2 && oldList.devices.every(d => d.type === 'unknown'), oldList.devices);
+check('purana PC check type ke saath migrate', post({ action: 'check', key: kOld.key, machineId: 'm-old-pc', deviceType: 'pc' }).ok === true);
+check('purana mobile check type ke saath migrate', post({ action: 'check', key: kOld.key, machineId: 'm-old-mob', deviceType: 'mobile' }).ok === true);
+const migList = post({ action: 'admin', op: 'list', passcode: 'newpass99' }).clients.find(c => c.key === kOld.key);
+check('migration ke baad types pc+mobile', migList.devices[0].type === 'pc' && migList.devices[1].type === 'mobile', migList.devices);
+check('migrated PC reset, mobile barkarar', post({ action: 'admin', op: 'resetMachine', passcode: 'newpass99', key: kOld.key, device: 'pc' }).remaining === 1 &&
+  post({ action: 'check', key: kOld.key, machineId: 'm-old-mob', deviceType: 'mobile' }).ok === true);
+// dono reset (purana behaviour, device na bhejo to bhi)
+check('dono reset ok', post({ action: 'admin', op: 'resetMachine', passcode: 'newpass99', key: kDev.key, device: 'all' }).remaining === 0);
+check('reset bina device = dono (back-compat)', post({ action: 'admin', op: 'resetMachine', passcode: 'newpass99', key: kOld.key }).remaining === 0);
+check('ghalat device rejected', post({ action: 'admin', op: 'resetMachine', passcode: 'newpass99', key: kDev.key, device: 'tablet' }).ok === false);
+
 // ---------- v3: settings (revenue prices) ----------
 const set0 = post({ action: 'admin', op: 'getSettings', passcode: 'newpass99' });
 check('getSettings default nulls', set0.ok === true && set0.settings.priceYear === null && set0.settings.priceLifetime === null, set0);
@@ -269,8 +308,8 @@ check('saveSettings clears to null', set3.ok === true && set3.settings.priceYear
 // revoke, delete.
 const act0 = post({ action: 'admin', op: 'activity', passcode: 'newpass99' });
 check('activity wrong pass rejected', post({ action: 'admin', op: 'activity', passcode: 'nope' }).ok === false);
-check('activity has 9 rows from earlier ops', act0.ok === true && act0.activity.length === 9, act0);
-check('activity newest first', act0.activity[0].action === 'deleted' && act0.activity[act0.activity.length - 1].action === 'issued', act0);
+check('activity rows from earlier ops', act0.ok === true && act0.activity.length >= 19, act0.activity && act0.activity.length);
+check('activity newest first', act0.activity[0].action === 'device-reset' && act0.activity[act0.activity.length - 1].action === 'issued', act0.activity && act0.activity[0]);
 check('activity tab auto-created with headers', actCreated === true && actRows[0].join(',') === 'time,action,shopName,key,detail', actRows[0]);
 const k3 = post({ action: 'admin', op: 'issue', passcode: 'newpass99', data: { shopName: 'Activity Shop', type: 'year' } });
 check('issue for activity ok', k3.ok === true, k3);
@@ -820,14 +859,17 @@ check('panel convert dispatches via onPanelClick', sm[1].includes("act === 'conv
   check('revenueBuckets null when prices unset', domSandbox.revenueBuckets() === null);
   // v1.2.0: client detail view
   domSandbox.CLIENTS = [
-    { shopName: 'Detail Shop', owner: 'Ali', phone: '03001234567', key: 'AMPOS-DETA-IL00-0000', type: 'year', status: 'active', activatedAt: Date.UTC(2026, 0, 10), expiresAt: Date.UTC(2027, 0, 10), lastCheck: Date.UTC(2026, 0, 20), daysLeft: 300, notes: 'Paid', machineId: 'm-test-123', deviceCount: 2, lastSyncAt: Date.UTC(2026, 0, 20, 12, 0) },
+    { shopName: 'Detail Shop', owner: 'Ali', phone: '03001234567', key: 'AMPOS-DETA-IL00-0000', type: 'year', status: 'active', activatedAt: Date.UTC(2026, 0, 10), expiresAt: Date.UTC(2027, 0, 10), lastCheck: Date.UTC(2026, 0, 20), daysLeft: 300, notes: 'Paid', machineId: 'pc:m-test-123,mobile:m-test-456', deviceCount: 2, devices: [{ id: 'm-test-123', type: 'pc', lastSeen: Date.UTC(2026, 0, 20, 12, 0) }, { id: 'm-test-456', type: 'mobile', lastSeen: Date.UTC(2026, 0, 19, 9, 30) }, { id: 'm-old-789', type: 'unknown', lastSeen: null }], lastSyncAt: Date.UTC(2026, 0, 20, 12, 0) },
   ];
   domSandbox.ACTIVITY = [
     { time: Date.UTC(2026, 0, 10), action: 'activated', shopName: 'Detail Shop', key: 'AMPOS-DETA-IL00-0000', detail: '' },
     { time: Date.UTC(2026, 0, 9), action: 'issued', shopName: 'Other Shop', key: 'AMPOS-OTHE-R000-0000', detail: '' },
   ];
   domSandbox.showDetail('AMPOS-DETA-IL00-0000');
-  check('showDetail shows client fields', els['detail-body'].innerHTML.includes('AMPOS-DETA-IL00-0000') && els['detail-body'].innerHTML.includes('m-test-123') && els['detail-body'].innerHTML.includes('Detail Shop'));
+  check('showDetail shows client fields', els['detail-body'].innerHTML.includes('AMPOS-DETA-IL00-0000') && els['detail-body'].innerHTML.includes('Detail Shop'));
+  check('showDetail PC + Mobile alag, last connect ke saath', els['detail-body'].innerHTML.includes('<b>PC</b>') && els['detail-body'].innerHTML.includes('<b>Mobile</b>') && els['detail-body'].innerHTML.includes('aakhri connect'));
+  check('showDetail purani binding label', els['detail-body'].innerHTML.includes('purani binding'));
+  check('showDetail alag reset buttons', els['detail-body'].innerHTML.includes('data-act="resetPc"') && els['detail-body'].innerHTML.includes('data-act="resetMobile"') && els['detail-body'].innerHTML.includes('data-act="resetAll"'));
   check('showDetail shows devices + last sync', els['detail-body'].innerHTML.includes('2 / 2') && els['detail-body'].innerHTML.includes('Last Sync') && els['detail-body'].innerHTML.includes('20/1'));
   check('showDetail filters activity by key', els['detail-body'].innerHTML.includes('license activate hui') && !els['detail-body'].innerHTML.includes('Other Shop'));
   check('showDetail opens modal', !els['detail-modal']._cls.has('hidden'));

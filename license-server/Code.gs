@@ -62,8 +62,8 @@
 
 var SHEET_NAME = 'Agri Mall POS Licenses';
 var TAB_NAME = 'Licenses';
-var HEADERS = ['key', 'type', 'status', 'shopName', 'owner', 'phone', 'machineId', 'activatedAt', 'expiresAt', 'lastCheck', 'notes'];
-var COLS = { key: 1, type: 2, status: 3, shopName: 4, owner: 5, phone: 6, machineId: 7, activatedAt: 8, expiresAt: 9, lastCheck: 10, notes: 11 };
+var HEADERS = ['key', 'type', 'status', 'shopName', 'owner', 'phone', 'machineId', 'activatedAt', 'expiresAt', 'lastCheck', 'notes', 'deviceSeen'];
+var COLS = { key: 1, type: 2, status: 3, shopName: 4, owner: 5, phone: 6, machineId: 7, activatedAt: 8, expiresAt: 9, lastCheck: 10, notes: 11, deviceSeen: 12 };
 var KEY_ALPH = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
 var YEAR_MS = 365 * 86400000;
 var ACT_TAB_NAME = 'Activity';
@@ -104,6 +104,67 @@ function keyChecksumValid_(key) {
 function boundList_(v) {
   return String(v || '').split(',').map(function(s) { return s.trim(); }).filter(function(s) { return !!s; });
 }
+/* v1.3.10: PC aur Mobile alag alag reset (Akbar, 24 Dec 2026).
+   machineId column me har entry typed hoti hai: pc:m-uuid ya mobile:m-uuid.
+   Purani bina-type entries (sirf m-uuid) type unknown samjhi jati hain aur
+   us device ki agli activate/check/sync call par type lag jata hai
+   (migration) — purani binding tootti nahi. deviceSeen column me JSON
+   hota hai: machineId se aakhri connect ka waqt (ms). */
+function parseDevices_(v) {
+  return boundList_(v).map(function(s) {
+    if (s.indexOf('pc:') === 0) return { id: s.slice(3), type: 'pc' };
+    if (s.indexOf('mobile:') === 0) return { id: s.slice(7), type: 'mobile' };
+    return { id: s, type: 'unknown' };
+  }).filter(function(d) { return !!d.id; });
+}
+function serializeDevices_(list) {
+  return list.map(function(d) { return d.type === 'unknown' ? d.id : d.type + ':' + d.id; }).join(',');
+}
+function reqDeviceType_(req) {
+  var dt = String((req && req.deviceType) || '').toLowerCase().trim();
+  return (dt === 'pc' || dt === 'mobile') ? dt : 'unknown';
+}
+function parseSeen_(v) {
+  try { var o = JSON.parse(String(v || '')); return (o && typeof o === 'object') ? o : {}; }
+  catch (e) { return {}; }
+}
+/* Device bind/migrate ka faisla. bound = parseDevices_ list.
+   Wapas: { ok, list, changed } ya { ok:false, error }.
+   Limit: aik PC + aik Mobile. Unknown entries kul 2 ki had me gin-ti hain
+   taake purani app (bina type) ka behaviour na badle. */
+function bindDevice_(bound, mid, dtype) {
+  if (!mid) return { ok: true, list: bound, changed: false };
+  for (var i = 0; i < bound.length; i++) {
+    if (bound[i].id === mid) {
+      if (bound[i].type === 'unknown' && dtype !== 'unknown') {
+        bound[i].type = dtype;
+        return { ok: true, list: bound, changed: true };
+      }
+      return { ok: true, list: bound, changed: false };
+    }
+  }
+  if (dtype !== 'unknown') {
+    for (var j = 0; j < bound.length; j++) {
+      if (bound[j].type === dtype) {
+        return { ok: false, error: dtype === 'pc'
+          ? 'PC pehle se active hai — Akbar se PC reset karwayein.'
+          : 'Mobile pehle se active hai — Akbar se Mobile reset karwayein.' };
+      }
+    }
+  }
+  if (bound.length >= SYNC_MAX_DEVICES)
+    return { ok: false, error: '2 devices pehle se active hain — Akbar se device reset karwayein.' };
+  bound.push({ id: mid, type: dtype });
+  return { ok: true, list: bound, changed: true, added: true };
+}
+/* Row par device binding + lastSeen likho (sirf jab tabdeeli ho ya seen purana ho). */
+function touchDevice_(row, bound, mid) {
+  var seen = parseSeen_(row.values[11]);
+  var now = Date.now();
+  var upd = { machineId: serializeDevices_(bound) };
+  if (mid && now - Number(seen[mid] || 0) > 60000) { seen[mid] = now; upd.deviceSeen = JSON.stringify(seen); }
+  updateRow_(row.row, upd);
+}
 
 /* ---------------- sheet access ---------------- */
 function getSpreadsheet_() {
@@ -122,6 +183,12 @@ function getSheet_() {
     sh.appendRow(HEADERS);
     sh.setFrozenRows(1);
   }
+  try {
+    var hdr = sh.getRange(1, 1, 1, HEADERS.length).getValues()[0];
+    for (var hi = 0; hi < HEADERS.length; hi++) {
+      if (String(hdr[hi] || '') !== HEADERS[hi]) sh.getRange(1, hi + 1).setValue(HEADERS[hi]);
+    }
+  } catch (e) { }
   return sh;
 }
 function findRow_(key) {
@@ -174,7 +241,7 @@ function adminApi_(req) {
   if (op === 'revoke') return adminRevoke(pass, req.key);
   if (op === 'extend') return adminExtend(pass, req.key);
   if (op === 'convertLifetime') return adminConvertLifetime(pass, req.key);
-  if (op === 'resetMachine') return adminResetMachine(pass, req.key);
+  if (op === 'resetMachine') return adminResetMachine(pass, req.key, req.device);
   if (op === 'delete') return adminDelete(pass, req.key);
   if (op === 'getSettings') return adminGetSettings(pass);
   if (op === 'saveSettings') return adminSaveSettings(pass, req.data);
@@ -195,19 +262,21 @@ function apiActivate(req) {
     // Dobara activation: bound device par OK; naya device 2nd slot khaali ho to bind ho jata hai.
     if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
       return { ok: false, status: 'expired', type: v[1], expiresAt: Number(v[8]), error: 'License expire ho gayi hai.' };
-    var bound = boundList_(v[6]);
+    var bound = parseDevices_(v[6]);
     var mid = String(req.machineId || '').trim();
-    if (bound.indexOf(mid) < 0) {
-      if (bound.length >= SYNC_MAX_DEVICES)
-        return { ok: false, error: '2 devices pehle se active hain — Akbar se PC reset karwayein.' };
-      if (mid) { bound.push(mid); updateRow_(row.row, { machineId: bound.join(',') }); }
-    }
+    var bind = bindDevice_(bound, mid, reqDeviceType_(req));
+    if (!bind.ok) return { ok: false, error: bind.error };
+    touchDevice_(row, bind.list, mid);
     return { ok: true, type: v[1], activatedAt: Number(v[7] || 0), expiresAt: v[8] ? Number(v[8]) : null };
   }
   // status 'issued' -> pehli activation
   var now = Date.now();
   var exp = v[1] === 'lifetime' ? null : now + YEAR_MS;
-  updateRow_(row.row, { status: 'active', machineId: String(req.machineId || ''), activatedAt: now, expiresAt: exp, lastCheck: now });
+  var firstMid = String(req.machineId || '').trim();
+  var firstType = reqDeviceType_(req);
+  var seen0 = {};
+  if (firstMid) seen0[firstMid] = now;
+  updateRow_(row.row, { status: 'active', machineId: firstMid ? serializeDevices_([{ id: firstMid, type: firstType }]) : '', activatedAt: now, expiresAt: exp, lastCheck: now, deviceSeen: JSON.stringify(seen0) });
   logActivity_('activated', v[3] || '', key, '');
   return { ok: true, type: v[1], activatedAt: now, expiresAt: exp };
 }
@@ -221,14 +290,15 @@ function apiCheck(req) {
   var v = row.values;
   if (v[2] === 'revoked') return { ok: false, status: 'revoked', error: 'License revoke ho gayi hai.' };
   if (v[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui.' };
-  var bound = boundList_(v[6]);
+  var bound = parseDevices_(v[6]);
   var mid = String(req.machineId || '').trim();
   var upd = { lastCheck: Date.now() };
-  if (bound.indexOf(mid) < 0) {
-    if (bound.length >= SYNC_MAX_DEVICES)
-      return { ok: false, error: '2 devices pehle se active hain — Akbar se PC reset karwayein.' };
-    if (mid) { bound.push(mid); upd.machineId = bound.join(','); logActivity_('device-bound', v[3] || '', key, mid); }
-  }
+  var bind = bindDevice_(bound, mid, reqDeviceType_(req));
+  if (!bind.ok) return { ok: false, error: bind.error };
+  if (bind.added) logActivity_('device-bound', v[3] || '', key, mid);
+  upd.machineId = serializeDevices_(bind.list);
+  var seenC = parseSeen_(v[11]);
+  if (mid) { seenC[mid] = Date.now(); upd.deviceSeen = JSON.stringify(seenC); }
   if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
     return { ok: false, status: 'expired', type: v[1], expiresAt: Number(v[8]), error: 'License expire ho gayi hai.' };
   updateRow_(row.row, upd);
@@ -329,7 +399,10 @@ function adminList(pass) {
       shopName: v[3] || '', owner: v[4] || '', phone: v[5] || '',
       machineBound: !!v[6],
       machineId: v[6] || '',
-      deviceCount: boundList_(v[6]).length,
+      deviceCount: parseDevices_(v[6]).length,
+      devices: parseDevices_(v[6]).map(function(d) {
+        return { id: d.id, type: d.type, lastSeen: Number(parseSeen_(v[11])[d.id] || 0) || null };
+      }),
       lastSyncAt: reg ? reg.lastSyncAt : null,
       syncSeq: reg ? reg.syncSeq : 0,
       activatedAt: v[7] ? Number(v[7]) : null,
@@ -349,7 +422,7 @@ function adminIssue(pass, data) {
   while (findRow_(key)) key = makeKey_(); // collision (tareeban namumkin)
   getSheet_().appendRow([key, type, 'issued', shop,
     String(data.owner || '').trim(), String(data.phone || '').trim(),
-    '', '', '', '', String(data.notes || '').trim()]);
+    '', '', '', '', String(data.notes || '').trim(), '']);
   logActivity_('issued', shop, key, type === 'lifetime' ? 'Lifetime' : '1-Year');
   return { ok: true, key: key };
 }
@@ -386,14 +459,26 @@ function adminConvertLifetime(pass, key) {
   logActivity_('converted', row.values[3] || '', key, '1-Year se Lifetime');
   return { ok: true, type: 'lifetime', expiresAt: null };
 }
-function adminResetMachine(pass, key) {
+function adminResetMachine(pass, key, device) {
   if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
   var row = findRow_(String(key || '').toUpperCase().trim());
   if (!row) return { ok: false, error: 'Key nahi mili.' };
   if (row.values[2] === 'issued') return { ok: false, error: 'Key abhi activate nahi hui.' };
-  updateRow_(row.row, { machineId: '' });
-  logActivity_('pc-reset', row.values[3] || '', key, '');
-  return { ok: true };
+  var dev = String(device || 'all').toLowerCase().trim();
+  if (dev !== 'pc' && dev !== 'mobile' && dev !== 'all' && dev !== 'unknown')
+    return { ok: false, error: 'Device ghalat hai — pc, mobile ya all bhejein.' };
+  var bound = parseDevices_(row.values[6]);
+  var seen = parseSeen_(row.values[11]);
+  var keep = [];
+  var removed = 0;
+  bound.forEach(function(d) {
+    if (dev === 'all' || d.type === dev) { removed++; delete seen[d.id]; }
+    else keep.push(d);
+  });
+  updateRow_(row.row, { machineId: serializeDevices_(keep), deviceSeen: JSON.stringify(seen) });
+  logActivity_(dev === 'mobile' ? 'mobile-reset' : dev === 'pc' ? 'pc-reset' : 'device-reset',
+    row.values[3] || '', key, dev === 'all' ? 'dono devices' : dev);
+  return { ok: true, removed: removed, remaining: keep.length };
 }
 function adminDelete(pass, key) {
   if (!adminCheckPass_(pass)) return { ok: false, error: 'Ghalat passcode.' };
@@ -530,9 +615,14 @@ function syncAuth_(req) {
   if (v[1] !== 'lifetime' && v[8] && Number(v[8]) < Date.now())
     return { ok: false, status: 'expired', error: 'License expire ho gayi hai — sync band hai. Renew ke baad sync dobara chalegi.' };
   var mid = String(req.machineId || '').trim();
-  var bound = String(v[6] || '').split(',').map(function(s) { return s.trim(); }).filter(function(s) { return !!s; });
-  if (!mid || bound.indexOf(mid) < 0)
+  var bound = parseDevices_(v[6]);
+  var mine = null;
+  bound.forEach(function(d) { if (d.id === mid) mine = d; });
+  if (!mid || !mine)
     return { ok: false, error: 'Ye device is license se attach nahi hai — pehle isi key se activate karein.' };
+  var dtype = reqDeviceType_(req);
+  if (mine.type === 'unknown' && dtype !== 'unknown') mine.type = dtype;
+  try { touchDevice_(row, bound, mid); } catch (e) { }
   return { ok: true, key: key, shopName: v[3] || '', row: row };
 }
 
@@ -1505,7 +1595,7 @@ function loadActivity(){
   }, function(){ el('activity-list').innerHTML = '<p class="small">Activity load nahi hui.</p>'; });
 }
 function actText(a){
-  var verbs = { issued: 'key issued', activated: 'license activate hui', revoked: 'license revoke hui', extended: 'license extend hui', converted: 'license lifetime mein convert hui', 'pc-reset': 'PC reset hua', deleted: 'client delete hua', 'device-bound': 'naya device attach hua' };
+  var verbs = { issued: 'key issued', activated: 'license activate hui', revoked: 'license revoke hui', extended: 'license extend hui', converted: 'license lifetime mein convert hui', 'pc-reset': 'PC reset hua', 'mobile-reset': 'Mobile reset hua', 'device-reset': 'Dono devices reset hue', deleted: 'client delete hua', 'device-bound': 'naya device attach hua' };
   return verbs[a.action] || a.action;
 }
 function fmtDateTime(ms){
@@ -1639,7 +1729,9 @@ function render(){
       '<td><button class="btn btn-green btn-sm" data-act="waClient" data-key="' + c.key + '">WhatsApp</button>' +
       (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" data-act="extendKey" data-key="' + c.key + '">+1 Year</button>' : '') +
       ((c.type !== 'lifetime' && c.status !== 'revoked') ? '<button class="btn btn-amber btn-sm" data-act="convertKey" data-key="' + c.key + '">Lifetime</button>' : '') +
-      '<button class="btn btn-blue btn-sm" data-act="resetMachine" data-key="' + c.key + '">PC Reset</button>' +
+      '<button class="btn btn-blue btn-sm" data-act="resetPc" data-key="' + c.key + '">PC Reset</button>' +
+      '<button class="btn btn-blue btn-sm" data-act="resetMobile" data-key="' + c.key + '">Mobile Reset</button>' +
+      '<button class="btn btn-ghost btn-sm" data-act="resetAll" data-key="' + c.key + '">Dono Reset</button>' +
       '<button class="btn btn-red btn-sm" data-act="revokeKey" data-key="' + c.key + '">Revoke</button>' +
       '<button class="btn btn-ghost btn-sm" data-act="deleteKey" data-key="' + c.key + '">Delete</button></td></tr>';
   });
@@ -1732,9 +1824,25 @@ function convertKey(key){
     }, function(a){ alert('Lifetime mein convert ho gayi — ab is ki koi expiry nahi.'); load(); }, function(){ fail(e); });
   });
 }
-function resetMachine(key){
-  if(!confirm('Is client ka PC reset karein? (Naye computer par activate ho jayegi)')) return;
-  api('resetMachine', { key: key }, function(r){ if(!r.ok) alert(r.error); else { alert('PC reset ho gaya.'); load(); } });
+function resetMachine(key, device){
+  var label = device === 'pc' ? 'PC' : device === 'mobile' ? 'Mobile' : 'dono devices';
+  if(!confirm('Is client ka ' + label + ' reset karein? Sirf ' + label + ' dobara activate karna hoga, dusra device chalta rahega.')) return;
+  api('resetMachine', { key: key, device: device }, function(r){
+    if(!r.ok) alert(r.error);
+    else { alert(label + ' reset ho gaya.'); closeDetail(); load(); }
+  });
+}
+function deviceLabel(d, idx){
+  if(d.type === 'pc') return 'PC';
+  if(d.type === 'mobile') return 'Mobile';
+  return 'Device ' + (idx + 1) + ' (purani binding, type maloom nahi)';
+}
+function devicesHtml(c){
+  var list = c.devices || [];
+  if(!list.length) return '— (koi device bind nahi hua)';
+  return list.map(function(d, i){
+    return '<b>' + deviceLabel(d, i) + '</b> — aakhri connect: ' + fmtDateTime(d.lastSeen);
+  }).join('<br>');
 }
 function revokeKey(key){
   if(!confirm('Is license ko REVOKE karein? Client ki app band ho jayegi.')) return;
@@ -1771,8 +1879,8 @@ function showDetail(key){
     '<div class="k">Activated</div><div class="v">' + fmtDate(c.activatedAt) + '</div>' +
     '<div class="k">Expiry</div><div class="v">' + fmtDate(c.expiresAt) + '</div>' +
     '<div class="k">Din baaki</div><div class="v">' + (c.daysLeft == null ? '—' : c.daysLeft) + '</div>' +
-    '<div class="k">PC</div><div class="v">' + (c.machineId ? esc(c.machineId) : '— (PC bind nahi hua)') + '</div>' +
-    '<div class="k">Devices</div><div class="v">' + (c.deviceCount != null ? c.deviceCount + ' / 2' : (c.machineBound ? '1 / 2' : '—')) + '</div>' +
+    '<div class="k">Devices</div><div class="v">' + devicesHtml(c) + '</div>' +
+    '<div class="k">Device count</div><div class="v">' + (c.deviceCount != null ? c.deviceCount + ' / 2' : (c.machineBound ? '1 / 2' : '—')) + '</div>' +
     '<div class="k">Last Sync</div><div class="v">' + fmtSyncTime(c.lastSyncAt) + '</div>' +
     '<div class="k">Last check</div><div class="v">' + fmtDate(c.lastCheck) + '</div>' +
     '<div class="k">Notes</div><div class="v">' + esc(c.notes || '—') + '</div>' +
@@ -1790,7 +1898,9 @@ function showDetail(key){
     '<button class="btn btn-green btn-sm" data-act="waClient" data-key="' + c.key + '">WhatsApp</button>' +
     (c.type !== 'lifetime' ? '<button class="btn btn-amber btn-sm" data-act="extendKey" data-key="' + c.key + '">+1 Year</button>' : '') +
     ((c.type !== 'lifetime' && c.status !== 'revoked') ? '<button class="btn btn-amber btn-sm" data-act="convertKey" data-key="' + c.key + '">Lifetime</button>' : '') +
-    '<button class="btn btn-blue btn-sm" data-act="resetMachine" data-key="' + c.key + '">PC Reset</button>' +
+    '<button class="btn btn-blue btn-sm" data-act="resetPc" data-key="' + c.key + '">PC Reset</button>' +
+    '<button class="btn btn-blue btn-sm" data-act="resetMobile" data-key="' + c.key + '">Mobile Reset</button>' +
+    '<button class="btn btn-ghost btn-sm" data-act="resetAll" data-key="' + c.key + '">Dono Reset</button>' +
     '<button class="btn btn-red btn-sm" data-act="revokeKey" data-key="' + c.key + '">Revoke</button>' +
     '<button class="btn btn-ghost btn-sm" data-act="deleteKey" data-key="' + c.key + '">Delete</button></div>';
   el('detail-body').innerHTML = h;
@@ -1822,7 +1932,9 @@ function onPanelClick(ev){
   else if(act === 'waClient') waClient(key);
   else if(act === 'extendKey') extendKey(key);
   else if(act === 'convertKey') convertKey(key);
-  else if(act === 'resetMachine') resetMachine(key);
+  else if(act === 'resetPc') resetMachine(key, 'pc');
+  else if(act === 'resetMobile') resetMachine(key, 'mobile');
+  else if(act === 'resetAll') resetMachine(key, 'all');
   else if(act === 'revokeKey') revokeKey(key);
   else if(act === 'deleteKey') deleteKey(key);
 }
